@@ -3,17 +3,18 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import { TitleBar } from './components/TitleBar';
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { TitleBar, SplitLayout } from './components/TitleBar';
 import { Toolbar, ViewMode, ThemeMode, DirectionMode } from './components/Toolbar';
-import { MarkdownPreview } from './components/MarkdownPreview';
-import { MarkdownEditor } from './components/MarkdownEditor';
+import { MarkdownPane, OpenDocument } from './components/MarkdownPane';
+import { WelcomeDropZone } from './components/WelcomeDropZone';
 import { TableOfContents } from './components/TableOfContents';
 import { DocumentStatsBar } from './components/DocumentStatsBar';
 import { DropZoneOverlay } from './components/DropZoneOverlay';
 import { ExportModal } from './components/ExportModal';
-import { SAMPLE_FILES, SampleFile } from './data/sampleFiles';
+import { SampleFile } from './data/sampleFiles';
 import { PERSIAN_FONTS, ENGLISH_FONTS, FontOption } from './data/fonts';
+import { getStoredCustomFonts } from './utils/googleFonts';
 import {
   renderMarkdown,
   extractHeadings,
@@ -21,109 +22,592 @@ import {
   isRTL,
   markdownToPlainText,
 } from './utils/markdownParser';
-import { exportAsText, printDocument } from './utils/exportUtils';
+import { exportAsText, printDocument, copyContent } from './utils/exportUtils';
+
+const SETTINGS_STORAGE_KEY = 'md_viewer_settings_v1';
+const WORKSPACE_STORAGE_KEY = 'md_viewer_workspace_v1';
+const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
+const ALLOWED_EXTENSIONS = new Set(['.md', '.markdown', '.txt', '.text', '.mdx', '.log', '.csv']);
+
+interface ToastMessage {
+  id: number;
+  text: string;
+  type: 'info' | 'error';
+}
+
+interface FileSystemWritable {
+  write: (data: string) => Promise<void>;
+  close: () => Promise<void>;
+}
+
+interface FileSystemFileHandleLike {
+  name: string;
+  getFile: () => Promise<File>;
+  createWritable: () => Promise<FileSystemWritable>;
+}
+
+function isSupportedTextFile(file: File): boolean {
+  const lower = file.name.toLowerCase();
+  const dotIdx = lower.lastIndexOf('.');
+  const ext = dotIdx >= 0 ? lower.slice(dotIdx) : '';
+  if (ext && ALLOWED_EXTENSIONS.has(ext)) return true;
+  if (file.type && file.type.startsWith('text/')) return true;
+  return false;
+}
+
+function resolveFontById(
+  id: string | undefined,
+  builtIn: FontOption[],
+  custom: FontOption[],
+  fallbackId?: string
+): FontOption {
+  const all = [...custom, ...builtIn];
+  if (id) {
+    const found = all.find((f) => f.id === id);
+    if (found) return found;
+  }
+  if (fallbackId) {
+    const fallback = builtIn.find((f) => f.id === fallbackId);
+    if (fallback) return fallback;
+  }
+  return builtIn[0];
+}
+
+function loadInitialSettings() {
+  const customFonts = getStoredCustomFonts();
+  const defaultPersian = resolveFontById('sahel', PERSIAN_FONTS, customFonts.persian);
+  const defaultEnglish = ENGLISH_FONTS[0];
+
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return {
+      theme: 'dark' as ThemeMode,
+      directionMode: 'auto' as DirectionMode,
+      zoomLevel: 100,
+      layoutMode: 'single' as SplitLayout,
+      persianFont: defaultPersian,
+      englishFont: defaultEnglish,
+    };
+  }
+
+  try {
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) {
+      return {
+        theme: 'dark' as ThemeMode,
+        directionMode: 'auto' as DirectionMode,
+        zoomLevel: 100,
+        layoutMode: 'single' as SplitLayout,
+        persianFont: defaultPersian,
+        englishFont: defaultEnglish,
+      };
+    }
+    const parsed = JSON.parse(raw);
+    const theme: ThemeMode = parsed?.theme === 'light' ? 'light' : 'dark';
+    const directionMode: DirectionMode =
+      parsed?.directionMode === 'rtl' || parsed?.directionMode === 'ltr'
+        ? parsed.directionMode
+        : 'auto';
+    const zoomLevel =
+      typeof parsed?.zoomLevel === 'number'
+        ? Math.min(180, Math.max(70, parsed.zoomLevel))
+        : 100;
+    const layoutMode: SplitLayout =
+      parsed?.layoutMode === 'dual' || parsed?.layoutMode === 'triple'
+        ? parsed.layoutMode
+        : 'single';
+
+    return {
+      theme,
+      directionMode,
+      zoomLevel,
+      layoutMode,
+      persianFont: resolveFontById(
+        parsed?.persianFontId,
+        PERSIAN_FONTS,
+        customFonts.persian,
+        'sahel'
+      ),
+      englishFont: resolveFontById(parsed?.englishFontId, ENGLISH_FONTS, customFonts.english),
+    };
+  } catch {
+    return {
+      theme: 'dark' as ThemeMode,
+      directionMode: 'auto' as DirectionMode,
+      zoomLevel: 100,
+      layoutMode: 'single' as SplitLayout,
+      persianFont: defaultPersian,
+      englishFont: defaultEnglish,
+    };
+  }
+}
+
+function loadInitialWorkspace(): {
+  openFiles: OpenDocument[];
+  activeFileId: string | null;
+  paneFileIds: [string | null, string | null, string | null];
+} {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return { openFiles: [], activeFileId: null, paneFileIds: [null, null, null] };
+  }
+  try {
+    const raw = localStorage.getItem(WORKSPACE_STORAGE_KEY);
+    if (!raw) return { openFiles: [], activeFileId: null, paneFileIds: [null, null, null] };
+    const parsed = JSON.parse(raw);
+    const openFiles: OpenDocument[] = Array.isArray(parsed?.openFiles)
+      ? parsed.openFiles.filter(
+          (f: unknown): f is OpenDocument =>
+            Boolean(f) &&
+            typeof (f as OpenDocument).id === 'string' &&
+            typeof (f as OpenDocument).name === 'string' &&
+            typeof (f as OpenDocument).content === 'string'
+        )
+      : [];
+    const activeFileId =
+      typeof parsed?.activeFileId === 'string' && openFiles.some((f) => f.id === parsed.activeFileId)
+        ? parsed.activeFileId
+        : openFiles[0]?.id || null;
+    const paneFileIds: [string | null, string | null, string | null] = Array.isArray(
+      parsed?.paneFileIds
+    )
+      ? [
+          typeof parsed.paneFileIds[0] === 'string' ? parsed.paneFileIds[0] : null,
+          typeof parsed.paneFileIds[1] === 'string' ? parsed.paneFileIds[1] : null,
+          typeof parsed.paneFileIds[2] === 'string' ? parsed.paneFileIds[2] : null,
+        ]
+      : [null, null, null];
+    return { openFiles, activeFileId, paneFileIds };
+  } catch {
+    return { openFiles: [], activeFileId: null, paneFileIds: [null, null, null] };
+  }
+}
 
 export default function App() {
-  // Document state
-  const [currentFile, setCurrentFile] = useState<{
-    name: string;
-    content: string;
-    isModified: boolean;
-  }>({
-    name: SAMPLE_FILES[0].name,
-    content: SAMPLE_FILES[0].content,
-    isModified: false,
-  });
+  const initialSettings = useMemo(() => loadInitialSettings(), []);
+  const initialWorkspace = useMemo(() => loadInitialWorkspace(), []);
+
+  // Multi-document state
+  const [openFiles, setOpenFiles] = useState<OpenDocument[]>(initialWorkspace.openFiles);
+  const [activeFileId, setActiveFileId] = useState<string | null>(initialWorkspace.activeFileId);
+
+  // Multi-pane layout state ('single' | 'dual' | 'triple')
+  const [layoutMode, setLayoutMode] = useState<SplitLayout>(
+    initialWorkspace.openFiles.length > 0 ? initialSettings.layoutMode : 'single'
+  );
+  const [paneFileIds, setPaneFileIds] = useState<[string | null, string | null, string | null]>(
+    initialWorkspace.paneFileIds
+  );
+  const [focusedPaneIndex, setFocusedPaneIndex] = useState<number>(0);
 
   // UI States
   const [viewMode, setViewMode] = useState<ViewMode>('preview');
-  const [theme, setTheme] = useState<ThemeMode>('dark');
-  const [directionMode, setDirectionMode] = useState<DirectionMode>('auto');
-  const [zoomLevel, setZoomLevel] = useState<number>(100);
+  const [theme, setTheme] = useState<ThemeMode>(initialSettings.theme);
+  const [directionMode, setDirectionMode] = useState<DirectionMode>(initialSettings.directionMode);
+  const [zoomLevel, setZoomLevel] = useState<number>(initialSettings.zoomLevel);
   const [isTocOpen, setIsTocOpen] = useState<boolean>(false);
   const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
   const [isDragging, setIsDragging] = useState<boolean>(false);
-  const [isMaximized, setIsMaximized] = useState<boolean>(false);
   const [activeHeadingId, setActiveHeadingId] = useState<string>('');
+  const [toast, setToast] = useState<ToastMessage | null>(null);
 
   // Selected Persian and English Fonts
-  const [selectedPersianFont, setSelectedPersianFont] = useState<FontOption>(PERSIAN_FONTS[0]);
-  const [selectedEnglishFont, setSelectedEnglishFont] = useState<FontOption>(ENGLISH_FONTS[0]);
+  const [selectedPersianFont, setSelectedPersianFont] = useState<FontOption>(
+    initialSettings.persianFont
+  );
+  const [selectedEnglishFont, setSelectedEnglishFont] = useState<FontOption>(
+    initialSettings.englishFont
+  );
 
   const dragCounterRef = useRef<number>(0);
-  const previewRef = useRef<HTMLDivElement | null>(null);
+  const globalFileInputRef = useRef<HTMLInputElement | null>(null);
+  const paneScrollRef0 = useRef<HTMLDivElement | null>(null);
+  const paneScrollRef1 = useRef<HTMLDivElement | null>(null);
+  const paneScrollRef2 = useRef<HTMLDivElement | null>(null);
+  const paneScrollRefs = useMemo(
+    () => [paneScrollRef0, paneScrollRef1, paneScrollRef2],
+    []
+  );
+  const fileHandlesRef = useRef<Map<string, FileSystemFileHandleLike>>(new Map());
+  const toastTimerRef = useRef<number | null>(null);
 
-  // Parse markdown and compute statistics
-  const renderedHtml = useMemo(() => {
-    return renderMarkdown(currentFile.content);
-  }, [currentFile.content]);
-
-  const headings = useMemo(() => {
-    return extractHeadings(currentFile.content);
-  }, [currentFile.content]);
-
-  const stats = useMemo(() => {
-    return calculateStats(currentFile.content, headings.length);
-  }, [currentFile.content, headings.length]);
-
-  // Determine effective direction (RTL for Persian, LTR for English)
-  const isRtlEffective = useMemo(() => {
-    if (directionMode === 'rtl') return true;
-    if (directionMode === 'ltr') return false;
-    return isRTL(currentFile.content);
-  }, [directionMode, currentFile.content]);
-
-  // Handle file reading
-  const loadFile = useCallback((file: File) => {
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const content = e.target?.result as string;
-      if (content !== undefined) {
-        setCurrentFile({
-          name: file.name,
-          content,
-          isModified: false,
-        });
-      }
-    };
-    reader.readAsText(file, 'UTF-8');
+  const showToast = useCallback((text: string, type: 'info' | 'error' = 'info') => {
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    setToast({ id: Date.now(), text, type });
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+    }, 3500);
   }, []);
 
-  // Drag and drop handlers on window
+  // Persist user settings
   useEffect(() => {
-    const handleDragEnter = (e: DragEvent) => {
+    try {
+      localStorage.setItem(
+        SETTINGS_STORAGE_KEY,
+        JSON.stringify({
+          theme,
+          directionMode,
+          zoomLevel,
+          layoutMode,
+          persianFontId: selectedPersianFont.id,
+          englishFontId: selectedEnglishFont.id,
+        })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [theme, directionMode, zoomLevel, layoutMode, selectedPersianFont.id, selectedEnglishFont.id]);
+
+  // Persist open workspace drafts (skip individual docs > 500 KB to respect storage limits)
+  useEffect(() => {
+    try {
+      const serializableFiles = openFiles.filter((f) => f.content.length <= 512 * 1024);
+      localStorage.setItem(
+        WORKSPACE_STORAGE_KEY,
+        JSON.stringify({
+          openFiles: serializableFiles,
+          activeFileId,
+          paneFileIds,
+        })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [openFiles, activeFileId, paneFileIds]);
+
+  // Warn before closing/reloading browser tab if unsaved modifications exist
+  useEffect(() => {
+    const hasUnsaved = openFiles.some((f) => f.isModified);
+    if (!hasUnsaved) return;
+
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
-      e.stopPropagation();
-      dragCounterRef.current += 1;
-      if (e.dataTransfer?.items && e.dataTransfer.items.length > 0) {
-        setIsDragging(true);
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [openFiles]);
+
+  // Active File reference
+  const activeFile = useMemo(() => {
+    if (openFiles.length === 0) return null;
+    return openFiles.find((f) => f.id === activeFileId) || openFiles[0];
+  }, [openFiles, activeFileId]);
+
+  // Only compute activeRenderedHtml when ExportModal is open (eliminates double parsing on every keystroke)
+  const activeRenderedHtml = useMemo(() => {
+    if (!isExportModalOpen || !activeFile) return '';
+    return renderMarkdown(activeFile.content);
+  }, [isExportModalOpen, activeFile]);
+
+  const headings = useMemo(() => {
+    return activeFile ? extractHeadings(activeFile.content) : [];
+  }, [activeFile]);
+
+  const activeStats = useMemo(() => {
+    return activeFile ? calculateStats(activeFile.content, headings.length) : null;
+  }, [activeFile, headings.length]);
+
+  const isActiveRtlEffective = useMemo(() => {
+    if (!activeFile) return true;
+    if (directionMode === 'rtl') return true;
+    if (directionMode === 'ltr') return false;
+    return isRTL(activeFile.content);
+  }, [directionMode, activeFile]);
+
+  const openTextContentAsDoc = useCallback(
+    (name: string, content: string, handle?: FileSystemFileHandleLike) => {
+      let targetDocId = '';
+      setOpenFiles((prev) => {
+        const existingIdx = prev.findIndex((f) => f.name === name);
+        if (existingIdx >= 0) {
+          const existing = prev[existingIdx];
+          if (existing.isModified) {
+            const shouldOverwrite = window.confirm(
+              `فایل «${name}» از قبل باز است و تغییرات ذخیره نشده دارد. آیا جایگزین شود؟ (لغو = باز کردن با نام جدید)`
+            );
+            if (!shouldOverwrite) {
+              const dot = name.lastIndexOf('.');
+              const base = dot > 0 ? name.slice(0, dot) : name;
+              const ext = dot > 0 ? name.slice(dot) : '.md';
+              let suffix = 2;
+              let candidate = `${base} (${suffix})${ext}`;
+              while (prev.some((f) => f.name === candidate)) {
+                suffix += 1;
+                candidate = `${base} (${suffix})${ext}`;
+              }
+              targetDocId = `file-${candidate}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+              if (handle) fileHandlesRef.current.set(targetDocId, handle);
+              return [...prev, { id: targetDocId, name: candidate, content, isModified: false }];
+            }
+          }
+
+          targetDocId = existing.id;
+          if (handle) fileHandlesRef.current.set(targetDocId, handle);
+          const updated = [...prev];
+          updated[existingIdx] = { ...existing, content, isModified: false };
+          return updated;
+        }
+
+        targetDocId = `file-${name}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        if (handle) fileHandlesRef.current.set(targetDocId, handle);
+        return [...prev, { id: targetDocId, name, content, isModified: false }];
+      });
+
+      if (targetDocId) {
+        setActiveFileId(targetDocId);
+        setPaneFileIds((prev) => {
+          const next = [...prev] as [string | null, string | null, string | null];
+          next[focusedPaneIndex] = targetDocId;
+          return next;
+        });
       }
+    },
+    [focusedPaneIndex]
+  );
+
+  // Handle opening one or more files with extension/size validation
+  const handleOpenFiles = useCallback(
+    (files: File[]) => {
+      Array.from(files).forEach((file) => {
+        if (!isSupportedTextFile(file)) {
+          showToast(
+            `فرمت فایل «${file.name}» پشتیبانی نمی‌شود. فقط فایل‌های متنی و مارک‌داون (.md, .txt) مجاز هستند.`,
+            'error'
+          );
+          return;
+        }
+        if (file.size > MAX_FILE_SIZE_BYTES) {
+          showToast(
+            `حجم فایل «${file.name}» بیش از حد مجاز (۱۰ مگابایت) است.`,
+            'error'
+          );
+          return;
+        }
+
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          const content = e.target?.result;
+          if (typeof content === 'string') {
+            openTextContentAsDoc(file.name, content);
+          }
+        };
+        reader.onerror = () => {
+          showToast(`خطا در خواندن فایل «${file.name}».`, 'error');
+        };
+        reader.readAsText(file, 'UTF-8');
+      });
+    },
+    [openTextContentAsDoc, showToast]
+  );
+
+  const handleOpenFile = useCallback(
+    (file: File) => {
+      handleOpenFiles([file]);
+    },
+    [handleOpenFiles]
+  );
+
+  const handleOpenFilePicker = useCallback(async () => {
+    const picker = (
+      window as unknown as {
+        showOpenFilePicker?: (opts?: Record<string, unknown>) => Promise<FileSystemFileHandleLike[]>;
+      }
+    ).showOpenFilePicker;
+
+    if (typeof picker === 'function') {
+      try {
+        const handles = await picker({
+          multiple: true,
+          types: [
+            {
+              description: 'Markdown & Text Files',
+              accept: {
+                'text/markdown': ['.md', '.markdown', '.mdx'],
+                'text/plain': ['.txt', '.text', '.log', '.csv'],
+              },
+            },
+          ],
+        });
+        for (const handle of handles) {
+          const file = await handle.getFile();
+          if (file.size > MAX_FILE_SIZE_BYTES) {
+            showToast(`حجم فایل «${file.name}» بیش از حد مجاز است.`, 'error');
+            continue;
+          }
+          const content = await file.text();
+          openTextContentAsDoc(file.name, content, handle);
+        }
+        return;
+      } catch (err: unknown) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return;
+        }
+      }
+    }
+
+    globalFileInputRef.current?.click();
+  }, [openTextContentAsDoc, showToast]);
+
+  // Handle sample selection
+  const handleSelectSample = useCallback(
+    (sample: SampleFile) => {
+      const docId = `sample-${sample.id}`;
+      const newDoc: OpenDocument = {
+        id: docId,
+        name: sample.name,
+        content: sample.content,
+        isModified: false,
+      };
+      setOpenFiles((prev) => {
+        const exists = prev.find((f) => f.id === docId);
+        if (exists) return prev;
+        return [...prev, newDoc];
+      });
+      setActiveFileId(docId);
+      setPaneFileIds((prev) => {
+        if (prev.includes(docId)) return prev;
+        const next = [...prev] as [string | null, string | null, string | null];
+        next[focusedPaneIndex] = docId;
+        return next;
+      });
+    },
+    [focusedPaneIndex]
+  );
+
+  // Handle new blank document with collision-free naming
+  const handleNewBlankFile = useCallback(() => {
+    const newDocId = `doc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    let nextNumber = 1;
+    setOpenFiles((prev) => {
+      while (prev.some((f) => f.name === `سند_جدید_${nextNumber}.md`)) {
+        nextNumber += 1;
+      }
+      const newDoc: OpenDocument = {
+        id: newDocId,
+        name: `سند_جدید_${nextNumber}.md`,
+        content: `# سند جدید ${nextNumber}\n\nمتن مارک‌داون خود را اینجا بنویسید...`,
+        isModified: false,
+      };
+      return [...prev, newDoc];
+    });
+    setActiveFileId(newDocId);
+    setPaneFileIds((prev) => {
+      const next = [...prev] as [string | null, string | null, string | null];
+      next[focusedPaneIndex] = newDocId;
+      return next;
+    });
+  }, [focusedPaneIndex]);
+
+  // Handle closing a document with dirty confirmation
+  const handleCloseFile = useCallback(
+    (fileId: string) => {
+      const target = openFiles.find((f) => f.id === fileId);
+      if (target?.isModified) {
+        const confirmed = window.confirm(
+          `فایل «${target.name}» دارای تغییرات ذخیره نشده است. آیا از بستن آن مطمئن هستید؟`
+        );
+        if (!confirmed) return;
+      }
+
+      fileHandlesRef.current.delete(fileId);
+
+      setOpenFiles((prev) => {
+        const next = prev.filter((f) => f.id !== fileId);
+        if (activeFileId === fileId) {
+          const nextActive = next.length > 0 ? next[next.length - 1].id : null;
+          setActiveFileId(nextActive);
+        }
+        if (next.length === 0) {
+          setLayoutMode('single');
+          setFocusedPaneIndex(0);
+          setIsTocOpen(false);
+        }
+        return next;
+      });
+
+      setPaneFileIds((prev) => {
+        return prev.map((id) => (id === fileId ? null : id)) as [
+          string | null,
+          string | null,
+          string | null
+        ];
+      });
+    },
+    [activeFileId, openFiles]
+  );
+
+  // Handle document content change
+  const handleContentChange = useCallback((fileId: string, newContent: string) => {
+    setOpenFiles((prev) =>
+      prev.map((f) => (f.id === fileId ? { ...f, content: newContent, isModified: true } : f))
+    );
+  }, []);
+
+  const handleMarkSaved = useCallback((fileId: string) => {
+    setOpenFiles((prev) =>
+      prev.map((f) => (f.id === fileId ? { ...f, isModified: false } : f))
+    );
+  }, []);
+
+  const handleDirectSaveOrExport = useCallback(async () => {
+    if (!activeFile) return;
+    const handle = fileHandlesRef.current.get(activeFile.id);
+    if (handle && typeof handle.createWritable === 'function') {
+      try {
+        const writable = await handle.createWritable();
+        await writable.write(activeFile.content);
+        await writable.close();
+        handleMarkSaved(activeFile.id);
+        showToast(`فایل «${activeFile.name}» با موفقیت ذخیره شد.`);
+        return;
+      } catch (err) {
+        console.warn('Direct save failed, opening export modal:', err);
+      }
+    }
+    setIsExportModalOpen(true);
+  }, [activeFile, handleMarkSaved, showToast]);
+
+  // Global Drag & Drop on window (only activates when dragging actual files)
+  useEffect(() => {
+    const resetDrag = () => {
+      dragCounterRef.current = 0;
+      setIsDragging(false);
+    };
+
+    const hasFiles = (e: DragEvent) => Boolean(e.dataTransfer?.types?.includes('Files'));
+
+    const handleDragEnter = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      dragCounterRef.current += 1;
+      setIsDragging(true);
     };
 
     const handleDragLeave = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
       e.preventDefault();
-      e.stopPropagation();
       dragCounterRef.current -= 1;
       if (dragCounterRef.current <= 0) {
-        dragCounterRef.current = 0;
-        setIsDragging(false);
+        resetDrag();
       }
     };
 
     const handleDragOver = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
       e.preventDefault();
-      e.stopPropagation();
     };
 
     const handleDrop = (e: DragEvent) => {
+      if (!hasFiles(e)) {
+        resetDrag();
+        return;
+      }
       e.preventDefault();
-      e.stopPropagation();
-      dragCounterRef.current = 0;
-      setIsDragging(false);
+      resetDrag();
 
       if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
-        const file = e.dataTransfer.files[0];
-        loadFile(file);
+        handleOpenFiles(Array.from(e.dataTransfer.files));
       }
     };
 
@@ -131,74 +615,118 @@ export default function App() {
     window.addEventListener('dragleave', handleDragLeave);
     window.addEventListener('dragover', handleDragOver);
     window.addEventListener('drop', handleDrop);
+    window.addEventListener('dragend', resetDrag);
+    window.addEventListener('blur', resetDrag);
 
     return () => {
       window.removeEventListener('dragenter', handleDragEnter);
       window.removeEventListener('dragleave', handleDragLeave);
       window.removeEventListener('dragover', handleDragOver);
       window.removeEventListener('drop', handleDrop);
+      window.removeEventListener('dragend', resetDrag);
+      window.removeEventListener('blur', resetDrag);
     };
-  }, [loadFile]);
+  }, [handleOpenFiles]);
 
-  // Keyboard shortcuts
+  // Global Keyboard shortcuts (Ctrl+P, Ctrl+S, Ctrl+Shift+S, Ctrl+O, Ctrl+Shift+C, Ctrl+Alt+N)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
+      const mod = e.ctrlKey || e.metaKey;
+      if (!mod) return;
+
+      const key = e.key.toLowerCase();
+      if (key === 'p') {
         e.preventDefault();
-        printDocument();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        if (openFiles.length > 0) printDocument();
+      } else if (key === 's' && e.shiftKey) {
         e.preventDefault();
-        setIsExportModalOpen(true);
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
+        if (openFiles.length > 0) setIsExportModalOpen(true);
+      } else if (key === 's') {
         e.preventDefault();
-        const input = document.querySelector('input[type="file"]') as HTMLInputElement;
-        input?.click();
+        if (openFiles.length > 0) void handleDirectSaveOrExport();
+      } else if (key === 'o') {
+        e.preventDefault();
+        void handleOpenFilePicker();
+      } else if (key === 'c' && e.shiftKey) {
+        if (activeFile) {
+          e.preventDefault();
+          const plainText = markdownToPlainText(activeFile.content);
+          void copyContent(plainText).then((ok) => {
+            if (ok) showToast('متن تمیز (Plain Text) در کلیپ‌بورد کپی شد.');
+          });
+        }
+      } else if (key === 'n' && e.altKey) {
+        e.preventDefault();
+        handleNewBlankFile();
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [
+    openFiles.length,
+    activeFile,
+    handleDirectSaveOrExport,
+    handleOpenFilePicker,
+    handleNewBlankFile,
+    showToast,
+  ]);
 
-  // Scroll to heading when clicked in TOC
+  // Determine which files appear in each pane
+  const panesToShow = useMemo(() => {
+    if (openFiles.length === 0) return [];
+
+    const numPanes = layoutMode === 'single' ? 1 : layoutMode === 'dual' ? 2 : 3;
+    const result: OpenDocument[] = [];
+
+    for (let i = 0; i < numPanes; i++) {
+      const explicitId = paneFileIds[i];
+      let doc = openFiles.find((f) => f.id === explicitId);
+
+      if (!doc) {
+        if (i === 0) {
+          doc = activeFile || openFiles[0];
+        } else {
+          const unused = openFiles.find((f) => !result.some((r) => r.id === f.id));
+          doc = unused || openFiles[i % openFiles.length] || openFiles[0];
+        }
+      }
+      result.push(doc);
+    }
+    return result;
+  }, [openFiles, layoutMode, paneFileIds, activeFile]);
+
+  // Scroll to heading scoped strictly inside the focused pane
   const handleSelectHeading = (id: string) => {
     setActiveHeadingId(id);
-    const element = document.getElementById(id);
-    if (element) {
-      element.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const activeScrollContainer = paneScrollRefs[focusedPaneIndex]?.current;
+    if (activeScrollContainer) {
+      const target = Array.from(
+        activeScrollContainer.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6')
+      ).find((el) => el.id === id);
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return;
+      }
+    }
+    const fallbackEl = document.getElementById(id);
+    if (fallbackEl) {
+      fallbackEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   };
 
-  // Sample file selection
-  const handleSelectSample = (sample: SampleFile) => {
-    setCurrentFile({
-      name: sample.name,
-      content: sample.content,
-      isModified: false,
-    });
-  };
-
-  // Reset document
-  const handleReset = () => {
-    setCurrentFile({
-      name: 'سند_جدید.md',
-      content: `# عنوان سند\n\nمتن خود را اینجا تایپ کنید یا فایلی را با درگ اند دراپ داخل پنجره بیندازید...`,
-      isModified: false,
-    });
-  };
-
-  // Quick export handlers
   const handleQuickPrintPdf = () => {
+    if (!activeFile) return;
     printDocument();
   };
 
   const handleQuickSaveText = () => {
-    const plainText = markdownToPlainText(currentFile.content);
-    const baseName = currentFile.name.replace(/\.[^/.]+$/, '') || 'document';
+    if (!activeFile) return;
+    const plainText = markdownToPlainText(activeFile.content);
+    const baseName = activeFile.name.replace(/\.[^/.]+$/, '') || 'document';
     exportAsText(plainText, `${baseName}.txt`);
   };
 
-  // Zoom handlers
   const handleZoomChange = (delta: number) => {
     setZoomLevel((prev) => Math.min(180, Math.max(70, prev + delta)));
   };
@@ -207,26 +735,82 @@ export default function App() {
     setZoomLevel(100);
   };
 
+  const handleSelectPaneFile = (paneIndex: number, fileId: string) => {
+    setFocusedPaneIndex(paneIndex);
+    setActiveFileId(fileId);
+    setPaneFileIds((prev) => {
+      const next = [...prev] as [string | null, string | null, string | null];
+      next[paneIndex] = fileId;
+      return next;
+    });
+  };
+
+  const handleSelectTab = (fileId: string) => {
+    setActiveFileId(fileId);
+    const existingPaneIdx = panesToShow.findIndex((p) => p.id === fileId);
+    if (existingPaneIdx >= 0) {
+      setFocusedPaneIndex(existingPaneIdx);
+      return;
+    }
+    setPaneFileIds((prev) => {
+      const next = [...prev] as [string | null, string | null, string | null];
+      const targetPane =
+        focusedPaneIndex < (layoutMode === 'single' ? 1 : layoutMode === 'dual' ? 2 : 3)
+          ? focusedPaneIndex
+          : 0;
+      next[targetPane] = fileId;
+      return next;
+    });
+  };
+
+  const handleFocusPane = (paneIndex: number, docId: string) => {
+    setFocusedPaneIndex(paneIndex);
+    if (activeFileId !== docId) {
+      setActiveFileId(docId);
+    }
+  };
+
   const isDark = theme === 'dark';
 
   return (
     <div
-      className={`min-h-screen h-screen flex flex-col overflow-hidden transition-colors ${
+      className={`print-root min-h-screen h-screen flex flex-col overflow-hidden transition-colors ${
         isDark ? 'bg-[#141619] text-[#edece6]' : 'bg-[#f4f2ea] text-[#1e2022]'
       }`}
-      dir={isRtlEffective ? 'rtl' : 'ltr'}
+      dir="rtl"
     >
+      {/* Hidden global input for fallback Ctrl+O and Add File buttons */}
+      <input
+        ref={globalFileInputRef}
+        type="file"
+        multiple
+        accept=".md,.markdown,.txt,.text"
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files && e.target.files.length > 0) {
+            handleOpenFiles(Array.from(e.target.files));
+            e.target.value = '';
+          }
+        }}
+      />
+
       {/* Title Bar */}
       <TitleBar
-        fileName={currentFile.name}
-        isModified={currentFile.isModified}
-        onReset={handleReset}
-        onToggleMaximize={() => setIsMaximized(!isMaximized)}
-        isMaximized={isMaximized}
+        files={openFiles}
+        activeFileId={activeFile?.id || null}
+        onSelectFile={handleSelectTab}
+        onCloseFile={handleCloseFile}
+        onOpenFilePicker={() => void handleOpenFilePicker()}
+        onNewBlankFile={handleNewBlankFile}
+        layout={layoutMode}
+        onChangeLayout={(mode) => {
+          setLayoutMode(mode);
+          if (mode === 'single') setFocusedPaneIndex(0);
+        }}
         theme={theme}
       />
 
-      {/* Main Action Toolbar with Font Selector */}
+      {/* Main Action Toolbar */}
       <Toolbar
         viewMode={viewMode}
         onViewModeChange={setViewMode}
@@ -234,11 +818,15 @@ export default function App() {
         onThemeChange={setTheme}
         direction={directionMode}
         onDirectionChange={setDirectionMode}
-        onOpenFile={loadFile}
+        onOpenFile={handleOpenFile}
+        onOpenFiles={handleOpenFiles}
+        onOpenPicker={() => void handleOpenFilePicker()}
+        onNewBlankFile={handleNewBlankFile}
         onSelectSample={handleSelectSample}
         onOpenExportModal={() => setIsExportModalOpen(true)}
         onQuickPrintPdf={handleQuickPrintPdf}
         onQuickSaveText={handleQuickSaveText}
+        hasActiveFile={Boolean(activeFile)}
         isTocOpen={isTocOpen}
         onToggleToc={() => setIsTocOpen(!isTocOpen)}
         zoomLevel={zoomLevel}
@@ -251,88 +839,106 @@ export default function App() {
         onSelectEnglishFont={setSelectedEnglishFont}
       />
 
-      {/* Workspace Area: Editor, Preview, and TOC */}
-      <main className="flex-1 flex overflow-hidden relative" data-testid="workspace">
-        {/* Editor View (Split or Raw) */}
-        {(viewMode === 'split' || viewMode === 'raw') && (
-          <div
-            className={`h-full overflow-hidden ${
-              viewMode === 'split' ? 'w-full md:w-1/2' : 'w-full'
-            }`}
-          >
-            <MarkdownEditor
-              value={currentFile.content}
-              onChange={(newContent) =>
-                setCurrentFile((prev) => ({
-                  ...prev,
-                  content: newContent,
-                  isModified: true,
-                }))
-              }
-              isRtl={isRtlEffective}
-              theme={theme}
-              selectedPersianFont={selectedPersianFont}
-              selectedEnglishFont={selectedEnglishFont}
-            />
-          </div>
-        )}
-
-        {/* Formatted Markdown Preview View */}
-        {(viewMode === 'preview' || viewMode === 'split') && (
-          <div
-            className={`h-full overflow-hidden ${
-              viewMode === 'split' ? 'hidden md:block md:w-1/2' : 'w-full'
-            }`}
-          >
-            <MarkdownPreview
-              htmlContent={renderedHtml}
-              theme={theme}
-              isRtl={isRtlEffective}
-              zoomLevel={zoomLevel}
-              previewRef={previewRef}
-              selectedPersianFont={selectedPersianFont}
-              selectedEnglishFont={selectedEnglishFont}
-            />
+      {/* Workspace Area */}
+      <main className="print-main flex-1 flex overflow-hidden relative" data-testid="workspace">
+        {openFiles.length === 0 ? (
+          <WelcomeDropZone
+            onOpenFiles={handleOpenFiles}
+            onSelectSample={handleSelectSample}
+            onNewBlankFile={handleNewBlankFile}
+            theme={theme}
+            selectedPersianFont={selectedPersianFont}
+            selectedEnglishFont={selectedEnglishFont}
+          />
+        ) : (
+          <div className="print-pane-wrapper flex-1 flex w-full h-full overflow-hidden">
+            {panesToShow.map((doc, index) => (
+              <MarkdownPane
+                key={`pane-${index}`}
+                file={doc}
+                allFiles={openFiles}
+                onSelectFile={(fileId) => handleSelectPaneFile(index, fileId)}
+                onFocusPane={() => handleFocusPane(index, doc.id)}
+                isActivePane={index === focusedPaneIndex}
+                viewMode={viewMode}
+                theme={theme}
+                directionMode={directionMode}
+                zoomLevel={zoomLevel}
+                selectedPersianFont={selectedPersianFont}
+                selectedEnglishFont={selectedEnglishFont}
+                isMultiPane={layoutMode !== 'single'}
+                paneIndex={index}
+                totalPanes={panesToShow.length}
+                onChangeContent={handleContentChange}
+                scrollContainerRef={paneScrollRefs[index]}
+                onActiveHeadingChange={setActiveHeadingId}
+              />
+            ))}
           </div>
         )}
 
         {/* Outline / Table of Contents Drawer */}
-        <TableOfContents
-          headings={headings}
-          isOpen={isTocOpen}
-          onClose={() => setIsTocOpen(false)}
-          onSelectHeading={handleSelectHeading}
-          activeId={activeHeadingId}
-          theme={theme}
-        />
+        {openFiles.length > 0 && (
+          <TableOfContents
+            headings={headings}
+            isOpen={isTocOpen}
+            onClose={() => setIsTocOpen(false)}
+            onSelectHeading={handleSelectHeading}
+            activeId={activeHeadingId}
+            theme={theme}
+          />
+        )}
       </main>
 
       {/* Status Bar */}
-      <DocumentStatsBar
-        stats={stats}
-        fileName={currentFile.name}
-        isRtlText={isRtlEffective}
-        theme={theme}
-        selectedPersianFont={selectedPersianFont}
-        selectedEnglishFont={selectedEnglishFont}
-      />
+      {activeStats && activeFile && (
+        <DocumentStatsBar
+          stats={activeStats}
+          fileName={activeFile.name}
+          isRtlText={isActiveRtlEffective}
+          theme={theme}
+          selectedPersianFont={selectedPersianFont}
+          selectedEnglishFont={selectedEnglishFont}
+        />
+      )}
+
+      {/* Non-blocking Toast Notification */}
+      {toast && (
+        <div
+          key={toast.id}
+          className={`no-print fixed bottom-10 left-4 z-50 px-3.5 py-2 rounded-lg shadow-lg border text-xs animate-in fade-in ${
+            toast.type === 'error'
+              ? isDark
+                ? 'bg-[#2a1717] border-[#5e2727] text-[#fca5a5]'
+                : 'bg-[#fee2e2] border-[#fca5a5] text-[#991b1b]'
+              : isDark
+              ? 'bg-[#1e242c] border-[#343c48] text-[#edece6]'
+              : 'bg-white border-[#d8d3c5] text-[#1e2022]'
+          }`}
+          role="status"
+        >
+          {toast.text}
+        </div>
+      )}
 
       {/* Drag & Drop Overlay */}
       <DropZoneOverlay isDragging={isDragging} theme={theme} />
 
       {/* Export & Save Modal */}
-      <ExportModal
-        isOpen={isExportModalOpen}
-        onClose={() => setIsExportModalOpen(false)}
-        markdown={currentFile.content}
-        renderedHtml={renderedHtml}
-        fileName={currentFile.name}
-        previewElement={previewRef.current}
-        theme={theme}
-        isRtl={isRtlEffective}
-        selectedPersianFont={selectedPersianFont}
-        selectedEnglishFont={selectedEnglishFont}
-      />
+      {activeFile && (
+        <ExportModal
+          isOpen={isExportModalOpen}
+          onClose={() => setIsExportModalOpen(false)}
+          markdown={activeFile.content}
+          renderedHtml={activeRenderedHtml}
+          fileName={activeFile.name}
+          theme={theme}
+          isRtl={isActiveRtlEffective}
+          selectedPersianFont={selectedPersianFont}
+          selectedEnglishFont={selectedEnglishFont}
+          onMarkSaved={() => handleMarkSaved(activeFile.id)}
+        />
+      )}
     </div>
   );
 }

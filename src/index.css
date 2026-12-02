@@ -2,7 +2,7 @@
 
 @layer base {
   :root {
-    --font-persian: 'Vazirmatn', system-ui, sans-serif;
+    --font-persian: 'Sahel', 'Vazirmatn', system-ui, sans-serif;
     --font-english: 'Inter', system-ui, sans-serif;
     --font-mono: 'JetBrains Mono', 'Fira Code', monospace;
   }
@@ -79,6 +79,7 @@
 }
 
 .markdown-body a {
+  color: var(--link-color, currentColor);
   text-decoration: underline;
   text-underline-offset: 4px;
   text-decoration-thickness: 1px;
@@ -108,14 +109,25 @@
   margin-bottom: 0.3em;
 }
 
+.markdown-body li:has(> input[type="checkbox"]) {
+  list-style: none;
+}
+
+.markdown-body li > input[type="checkbox"] {
+  margin-inline-end: 0.5em;
+  accent-color: var(--link-color, #c67d58);
+}
+
 /* Classic Book Admonition / Blockquote */
 .markdown-body blockquote {
+  background: var(--quote-bg, transparent);
   padding: 0.85rem 1.4rem;
   margin: 1.4rem 0;
   border-radius: 4px;
   font-style: normal;
   border-inline-start-width: 3px;
   border-inline-start-style: solid;
+  border-inline-start-color: var(--link-color, currentColor);
 }
 
 /* Classical Minimal Table */
@@ -135,6 +147,7 @@
 }
 
 .markdown-body th {
+  background: var(--table-header-bg, transparent);
   font-weight: 600;
   letter-spacing: 0.02em;
 }
@@ -150,21 +163,25 @@
   font-size: 0.88em;
   padding: 0.15em 0.45em;
   border-radius: 3px;
-  border-width: 1px;
-  border-style: solid;
+  background: var(--code-bg, transparent);
+  border: 1px solid var(--border-color, rgba(128, 128, 128, 0.3));
+  direction: ltr;
+  unicode-bidi: isolate;
 }
 
 .markdown-body pre {
   margin: 1.4rem 0;
-  padding: 1.15rem;
+  padding: 2.3rem 1.15rem 1.15rem 1.15rem;
   border-radius: 6px;
   overflow-x: auto;
   font-family: var(--font-mono);
   font-size: 0.875rem;
   line-height: 1.6;
-  border-width: 1px;
-  border-style: solid;
+  background: var(--code-bg, transparent);
+  border: 1px solid var(--border-color, rgba(128, 128, 128, 0.3));
   position: relative;
+  direction: ltr;
+  text-align: left;
 }
 
 .markdown-body pre code {
@@ -172,12 +189,40 @@
   padding: 0 !important;
   border: none !important;
   font-size: inherit;
+  direction: ltr;
+  unicode-bidi: normal;
 }
 
 .markdown-body img {
   max-width: 100%;
   border-radius: 4px;
   margin: 1.25rem 0;
+}
+
+.code-copy-btn {
+  position: absolute;
+  top: 0.55rem;
+  right: 0.65rem;
+  padding: 0.15rem 0.5rem;
+  font-size: 11px;
+  line-height: 1.4;
+  border-radius: 4px;
+  border: 1px solid var(--copy-border, rgba(128, 128, 128, 0.3));
+  background-color: var(--copy-bg, rgba(128, 128, 128, 0.12));
+  color: var(--copy-text, inherit);
+  opacity: 0.6;
+  transition: opacity 0.15s ease, color 0.15s ease;
+  z-index: 10;
+  cursor: pointer;
+}
+
+.code-copy-btn:hover {
+  opacity: 1;
+}
+
+.code-copy-btn.copied {
+  opacity: 1;
+  color: var(--copy-accent, #c67d58);
 }
 
 /* Minimalist Syntax Highlighting (Muted Editorial palette) */
@@ -190,6 +235,20 @@
 
 /* Print Media Rules */
 @media print {
+  html,
+  body,
+  #root,
+  .print-root,
+  .print-main,
+  .print-pane-wrapper,
+  .print-scroll-container {
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    display: block !important;
+  }
+
   body {
     background: #ffffff !important;
     color: #111111 !important;
@@ -212,6 +271,7 @@
     border: none !important;
     background: #ffffff !important;
     color: #111111 !important;
+    font-size: 11pt !important;
   }
 
   .markdown-body {
@@ -224,7 +284,14 @@
     background: #fbfbf9 !important;
     color: #111111 !important;
     border: 1px solid #d5d3cb !important;
+    padding-top: 1rem !important;
     page-break-inside: avoid;
+  }
+
+  .markdown-body code:not(pre code) {
+    background: #f4f3ec !important;
+    color: #111111 !important;
+    border-color: #d5d3cb !important;
   }
 
   .markdown-body blockquote {

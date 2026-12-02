@@ -2,6 +2,7 @@ export interface FontOption {
   id: string;
   name: string;
   family: string;
+  googleFamily?: string;
   category: 'sans' | 'serif' | 'mono' | 'display' | 'traditional';
   description?: string;
   previewText?: string;
@@ -9,20 +10,20 @@ export interface FontOption {
 
 export const PERSIAN_FONTS: FontOption[] = [
   {
-    id: 'vazirmatn',
-    name: 'وزیرمتن (Vazirmatn)',
-    family: "'Vazirmatn', system-ui, sans-serif",
-    category: 'sans',
-    description: 'استاندارد، خوانا و مدرن‌ترین تایپ‌فیس فارسی',
-    previewText: 'وزیرمتن: هنر نگارش شفاف',
-  },
-  {
     id: 'sahel',
     name: 'ساحل (Sahel)',
     family: "'Sahel', 'Vazirmatn', sans-serif",
     category: 'sans',
     description: 'فونت آرام، روان و عالی برای متون طولانی و مقالات',
     previewText: 'ساحل: آرامش و خوانایی در متن',
+  },
+  {
+    id: 'vazirmatn',
+    name: 'وزیرمتن (Vazirmatn)',
+    family: "'Vazirmatn', system-ui, sans-serif",
+    category: 'sans',
+    description: 'استاندارد، خوانا و مدرن‌ترین تایپ‌فیس فارسی',
+    previewText: 'وزیرمتن: هنر نگارش شفاف',
   },
   {
     id: 'shabnam',

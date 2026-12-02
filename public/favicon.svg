@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1e2229"/>
+      <stop offset="100%" stop-color="#121417"/>
+    </linearGradient>
+    <linearGradient id="accentGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#e09067"/>
+      <stop offset="100%" stop-color="#c67d58"/>
+    </linearGradient>
+  </defs>
+  <!-- Background squircle -->
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#bgGrad)" stroke="#353b47" stroke-width="2"/>
+  
+  <!-- Markdown "M" and Down Arrow Symbol -->
+  <!-- Letter M -->
+  <path d="M12 42 V22 L20 30 L28 22 V42" fill="none" stroke="url(#accentGrad)" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+  
+  <!-- Down Arrow -->
+  <path d="M42 22 V36 M36 31 L42 37 L48 31" fill="none" stroke="#edece6" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+  
+  <!-- Corner subtle accent dot -->
+  <circle cx="50" cy="14" r="2.5" fill="url(#accentGrad)"/>
+</svg>

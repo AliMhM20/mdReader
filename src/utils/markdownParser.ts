@@ -1,9 +1,9 @@
 /**
- * Markdown parsing and text processing utilities
+ * Markdown parsing, heading extraction, RTL detection, and plain-text utilities
  */
-import { Marked } from 'marked';
+import { Marked, Renderer, type Token, type Tokens } from 'marked';
 import DOMPurify from 'dompurify';
-import hljs from 'highlight.js';
+import hljs from './hljsSetup.ts';
 
 export interface HeadingItem {
   id: string;
@@ -20,23 +20,103 @@ export interface ReadingStats {
   headingsCount: number;
 }
 
-/**
- * Configure Marked instance
- */
-const markedInstance = new Marked({
+const baseMarked = new Marked({
   gfm: true,
   breaks: true,
 });
 
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function decodeBasicEntities(value: string): string {
+  return value
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&nbsp;/g, ' ');
+}
+
+function isSafeHref(href: string | null | undefined): boolean {
+  if (!href) return false;
+  const trimmed = href.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('#')) return true;
+  if (/^(https?:|mailto:|tel:)/i.test(trimmed)) return true;
+  // Disallow dangerous protocols like javascript:, vbscript:, data:
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return false;
+  return true;
+}
+
 /**
- * Detect if text has strong RTL (Persian / Arabic / Hebrew) characteristics
+ * Extract plain readable text from Marked inline tokens
+ */
+export function extractInlinePlainText(tokens?: Token[]): string {
+  if (!tokens || tokens.length === 0) return '';
+
+  return tokens
+    .map((token) => {
+      switch (token.type) {
+        case 'text': {
+          const textToken = token as Tokens.Text;
+          if (textToken.tokens && textToken.tokens.length > 0) {
+            return extractInlinePlainText(textToken.tokens);
+          }
+          return decodeBasicEntities(textToken.text || '');
+        }
+        case 'escape':
+          return (token as Tokens.Escape).text || '';
+        case 'codespan':
+          return decodeBasicEntities((token as Tokens.Codespan).text || '');
+        case 'br':
+          return '\n';
+        case 'image':
+          return (token as Tokens.Image).text || '';
+        case 'html':
+          return ((token as Tokens.HTML).text || '').replace(/<[^>]+>/g, '');
+        case 'link':
+        case 'strong':
+        case 'em':
+        case 'del': {
+          const containerToken = token as Tokens.Link | Tokens.Strong | Tokens.Em | Tokens.Del;
+          return containerToken.tokens ? extractInlinePlainText(containerToken.tokens) : '';
+        }
+        default: {
+          const anyToken = token as { tokens?: Token[]; text?: string };
+          if (anyToken.tokens) return extractInlinePlainText(anyToken.tokens);
+          return anyToken.text ? decodeBasicEntities(anyToken.text) : '';
+        }
+      }
+    })
+    .join('');
+}
+
+/**
+ * Detect if text has strong RTL (Persian / Arabic / Hebrew) characteristics,
+ * ignoring fenced/inline code blocks, URLs, frontmatter, and HTML tags.
  */
 export function isRTL(text: string): boolean {
   if (!text) return false;
-  // Match Persian/Arabic characters range
-  const rtlRegex = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
-  const rtlChars = (text.match(new RegExp(rtlRegex, 'g')) || []).length;
-  const ltrChars = (text.match(/[A-Za-z]/g) || []).length;
+
+  const stripped = text
+    .replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/~~~[\s\S]*?~~~/g, ' ')
+    .replace(/`[^`]+`/g, ' ')
+    .replace(/https?:\/\/\S+/g, ' ')
+    .replace(/<[^>]+>/g, ' ');
+
+  const rtlRegex = /[\u0590-\u05FF\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/g;
+  const rtlChars = (stripped.match(rtlRegex) || []).length;
+  const ltrChars = (stripped.match(/[A-Za-z]/g) || []).length;
+
   return rtlChars > ltrChars;
 }
 
@@ -47,37 +127,61 @@ export function slugify(text: string): string {
   return text
     .toLowerCase()
     .trim()
-    .replace(/[^\w\u0600-\u06FF\s-]/g, '')
+    .replace(/[^\w\u0590-\u05FF\u0600-\u06FF\s-]/g, '')
     .replace(/\s+/g, '-')
-    .replace(/-+/g, '-');
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '');
 }
 
 /**
- * Extract Table of Contents from markdown string
+ * Create a deterministic, deduplicating heading ID generator
  */
-export function extractHeadings(markdown: string): HeadingItem[] {
-  const headings: HeadingItem[] = [];
-  const lines = markdown.split(/\r?\n/);
-  let inCodeBlock = false;
+export function createHeadingSlugger(): (text: string, fallbackIndex: number) => string {
+  const counts = new Map<string, number>();
+  return (text: string, fallbackIndex: number) => {
+    const base = slugify(text) || `heading-${fallbackIndex}`;
+    const seen = counts.get(base) ?? 0;
+    counts.set(base, seen + 1);
+    return seen === 0 ? base : `${base}-${seen + 1}`;
+  };
+}
 
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (trimmed.startsWith('```')) {
-      inCodeBlock = !inCodeBlock;
-      continue;
-    }
-    if (inCodeBlock) continue;
-
-    const match = line.match(/^(#{1,6})\s+(.+)$/);
-    if (match) {
-      const level = match[1].length;
-      const rawText = match[2].trim().replace(/[*_`[\]]/g, '');
-      const id = slugify(rawText) || `heading-${headings.length + 1}`;
-      headings.push({ id, text: rawText, level });
+function collectHeadingTokens(tokens: Token[], out: Tokens.Heading[]): void {
+  for (const token of tokens) {
+    if (token.type === 'heading') {
+      out.push(token as Tokens.Heading);
+    } else if (token.type === 'blockquote') {
+      const bq = token as Tokens.Blockquote;
+      if (bq.tokens) collectHeadingTokens(bq.tokens, out);
+    } else if (token.type === 'list') {
+      const list = token as Tokens.List;
+      for (const item of list.items) {
+        if (item.tokens) collectHeadingTokens(item.tokens, out);
+      }
     }
   }
+}
 
-  return headings;
+/**
+ * Extract Table of Contents from markdown string using Marked's lexer
+ */
+export function extractHeadings(markdown: string): HeadingItem[] {
+  if (!markdown) return [];
+
+  const tokens = baseMarked.lexer(markdown);
+  const headingTokens: Tokens.Heading[] = [];
+  collectHeadingTokens(tokens, headingTokens);
+
+  const nextSlug = createHeadingSlugger();
+  return headingTokens.map((token, idx) => {
+    const text = extractInlinePlainText(token.tokens).replace(/\s+/g, ' ').trim();
+    const id = nextSlug(text, idx + 1);
+    return {
+      id,
+      text: text || `عنوان ${idx + 1}`,
+      level: token.depth,
+    };
+  });
 }
 
 /**
@@ -95,14 +199,13 @@ export function calculateStats(text: string, headingsCount: number = 0): Reading
     };
   }
 
-  // Count words across both English and Persian (space-separated or Persian ZWNJ)
-  const wordsArray = text.trim().split(/\s+/).filter(Boolean);
+  const plainText = markdownToPlainText(text);
+  const wordsArray = plainText.trim().split(/\s+/).filter(Boolean);
   const words = wordsArray.length;
   const characters = text.length;
   const charactersWithoutSpaces = text.replace(/\s/g, '').length;
   const lines = text.split(/\r?\n/).length;
-  // Average reading speed: ~200 words per minute
-  const readingTimeMinutes = Math.max(1, Math.ceil(words / 200));
+  const readingTimeMinutes = words > 0 ? Math.max(1, Math.ceil(words / 200)) : 0;
 
   return {
     words,
@@ -114,112 +217,228 @@ export function calculateStats(text: string, headingsCount: number = 0): Reading
   };
 }
 
-/**
- * Convert Markdown to clean plain text (for TXT export and copy)
- */
-export function markdownToPlainText(markdown: string): string {
-  if (!markdown) return '';
+function tokensToPlainText(tokens: Token[], listIndent: number = 0): string {
+  const parts: string[] = [];
 
-  let text = markdown;
+  for (const token of tokens) {
+    switch (token.type) {
+      case 'space':
+        break;
+      case 'heading': {
+        const heading = token as Tokens.Heading;
+        const text = extractInlinePlainText(heading.tokens).trim();
+        if (text) parts.push(text);
+        break;
+      }
+      case 'paragraph': {
+        const para = token as Tokens.Paragraph;
+        const text = extractInlinePlainText(para.tokens).trim();
+        if (text) parts.push(text);
+        break;
+      }
+      case 'text': {
+        const textToken = token as Tokens.Text;
+        const text = textToken.tokens
+          ? extractInlinePlainText(textToken.tokens).trim()
+          : decodeBasicEntities(textToken.text || '').trim();
+        if (text) parts.push(text);
+        break;
+      }
+      case 'code': {
+        const code = token as Tokens.Code;
+        if (code.text) parts.push(code.text);
+        break;
+      }
+      case 'blockquote': {
+        const bq = token as Tokens.Blockquote;
+        if (bq.tokens) {
+          const inner = tokensToPlainText(bq.tokens, listIndent).trim();
+          if (inner) parts.push(inner);
+        }
+        break;
+      }
+      case 'list': {
+        const list = token as Tokens.List;
+        const indentPrefix = '  '.repeat(listIndent);
+        const itemLines: string[] = [];
 
-  // Remove code blocks
-  text = text.replace(/```[\s\S]*?```/g, (match) => {
-    // keep code lines without backticks
-    return match
-      .replace(/^```[^\n]*\n?/m, '')
-      .replace(/\n?```$/m, '');
-  });
+        list.items.forEach((item, index) => {
+          const bullet = list.ordered
+            ? `${(typeof list.start === 'number' ? list.start : 1) + index}. `
+            : item.task
+            ? item.checked
+              ? '[x] '
+              : '[ ] '
+            : '• ';
 
-  // Remove inline code
-  text = text.replace(/`([^`]+)`/g, '$1');
+          const inlinePieces: string[] = [];
+          const nestedPieces: string[] = [];
 
-  // Remove HTML tags
-  text = text.replace(/<[^>]+>/g, '');
+          for (const child of item.tokens) {
+            if (child.type === 'list') {
+              nestedPieces.push(tokensToPlainText([child], listIndent + 1));
+            } else if (child.type === 'text') {
+              const t = child as Tokens.Text;
+              const txt = t.tokens ? extractInlinePlainText(t.tokens) : decodeBasicEntities(t.text || '');
+              if (txt.trim()) inlinePieces.push(txt.trim());
+            } else if (child.type === 'paragraph') {
+              const p = child as Tokens.Paragraph;
+              const txt = extractInlinePlainText(p.tokens);
+              if (txt.trim()) inlinePieces.push(txt.trim());
+            } else {
+              const txt = tokensToPlainText([child], listIndent + 1).trim();
+              if (txt) inlinePieces.push(txt);
+            }
+          }
 
-  // Remove images ![alt](url)
-  text = text.replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1');
+          itemLines.push(`${indentPrefix}${bullet}${inlinePieces.join(' ')}`);
+          if (nestedPieces.length > 0) {
+            itemLines.push(nestedPieces.join('\n'));
+          }
+        });
 
-  // Convert links [text](url) -> text (url) or text
-  text = text.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1');
+        if (itemLines.length > 0) parts.push(itemLines.join('\n'));
+        break;
+      }
+      case 'table': {
+        const table = token as Tokens.Table;
+        const rows: string[] = [];
+        const headerLine = table.header
+          .map((cell) => extractInlinePlainText(cell.tokens).trim())
+          .join(' | ');
+        if (headerLine.trim()) rows.push(headerLine);
 
-  // Remove header hashes
-  text = text.replace(/^#{1,6}\s+/gm, '');
+        for (const row of table.rows) {
+          const rowLine = row
+            .map((cell) => extractInlinePlainText(cell.tokens).trim())
+            .join(' | ');
+          if (rowLine.trim()) rows.push(rowLine);
+        }
 
-  // Remove bold / italics
-  text = text.replace(/(\*\*|__)(.*?)\1/g, '$2');
-  text = text.replace(/(\*|_)(.*?)\1/g, '$2');
-  text = text.replace(/~~(.*?)~~/g, '$1');
+        if (rows.length > 0) parts.push(rows.join('\n'));
+        break;
+      }
+      case 'hr':
+        parts.push('----------------------------------------');
+        break;
+      case 'html': {
+        const htmlText = ((token as Tokens.HTML).text || '').replace(/<[^>]+>/g, '').trim();
+        if (htmlText) parts.push(decodeBasicEntities(htmlText));
+        break;
+      }
+      default: {
+        const anyToken = token as { tokens?: Token[]; text?: string };
+        if (anyToken.tokens) {
+          const inner = tokensToPlainText(anyToken.tokens, listIndent).trim();
+          if (inner) parts.push(inner);
+        } else if (anyToken.text) {
+          const txt = decodeBasicEntities(anyToken.text).trim();
+          if (txt) parts.push(txt);
+        }
+      }
+    }
+  }
 
-  // Convert list markers
-  text = text.replace(/^(\s*)[*+-]\s+\[[ xX]\]\s+/gm, '$1• ');
-  text = text.replace(/^(\s*)[*+-]\s+/gm, '$1• ');
-  text = text.replace(/^(\s*)\d+\.\s+/gm, '$1• ');
-
-  // Remove blockquote markers
-  text = text.replace(/^>\s+/gm, '');
-
-  // Remove horizontal rules
-  text = text.replace(/^(-{3,}|\*{3,}|_{3,})$/gm, '----------------------------------------');
-
-  // Collapse 3+ newlines to 2
-  text = text.replace(/\n{3,}/g, '\n\n').trim();
-
-  return text;
+  return parts.join('\n\n');
 }
 
 /**
- * Render Markdown to sanitized HTML with syntax highlighting and anchor headings
+ * Convert Markdown to clean plain text using Marked's token tree
  */
-export function renderMarkdown(markdown: string): string {
+export function markdownToPlainText(markdown: string): string {
+  if (!markdown) return '';
+  const tokens = baseMarked.lexer(markdown);
+  return tokensToPlainText(tokens).replace(/\n{3,}/g, '\n\n').trim();
+}
+
+export interface SanitizerLike {
+  sanitize: (
+    dirty: string,
+    config?: Record<string, unknown>
+  ) => string;
+  isSupported?: boolean;
+}
+
+/**
+ * Render Markdown to sanitized HTML with syntax highlighting, safe links, and unique heading IDs.
+ * Never parses untrusted HTML into an un-sanitized DOM node.
+ */
+export function renderMarkdown(markdown: string, customSanitizer?: SanitizerLike): string {
   if (!markdown) return '';
 
   try {
-    const rawHtml = markedInstance.parse(markdown) as string;
+    const nextSlug = createHeadingSlugger();
+    let headingIndex = 0;
 
-    // Apply syntax highlighting to code blocks in rawHtml if needed
-    const container = typeof document !== 'undefined' ? document.createElement('div') : null;
-    if (container) {
-      container.innerHTML = rawHtml;
+    const renderer = new Renderer();
 
-      // Add IDs to headings for TOC navigation
-      container.querySelectorAll('h1, h2, h3, h4, h5, h6').forEach((heading) => {
-        const text = heading.textContent || '';
-        const id = slugify(text);
-        if (id && !heading.id) {
-          heading.id = id;
+    renderer.heading = function ({ tokens, depth }: Tokens.Heading) {
+      const plainText = extractInlinePlainText(tokens).replace(/\s+/g, ' ').trim();
+      const id = nextSlug(plainText, ++headingIndex);
+      const innerHtml = this.parser.parseInline(tokens);
+      return `<h${depth} id="${escapeHtml(id)}">${innerHtml}</h${depth}>\n`;
+    };
+
+    renderer.code = function ({ text, lang }: Tokens.Code) {
+      const rawLang = (lang || '').trim().split(/\s+/)[0].toLowerCase();
+      let highlighted = '';
+      let langClass = '';
+
+      if (rawLang && hljs.getLanguage(rawLang)) {
+        try {
+          highlighted = hljs.highlight(text, { language: rawLang }).value;
+          langClass = ` language-${escapeHtml(rawLang)}`;
+        } catch {
+          highlighted = escapeHtml(text);
         }
-      });
-
-      // Highlight code blocks
-      container.querySelectorAll('pre code').forEach((block) => {
-        const codeElement = block as HTMLElement;
-        const className = codeElement.className || '';
-        const langMatch = className.match(/language-(\w+)/);
-        const language = langMatch ? langMatch[1] : '';
-
-        if (language && hljs.getLanguage(language)) {
-          try {
-            codeElement.innerHTML = hljs.highlight(codeElement.textContent || '', { language }).value;
-          } catch {
-            // fallback
-          }
-        } else {
-          try {
-            codeElement.innerHTML = hljs.highlightAuto(codeElement.textContent || '').value;
-          } catch {
-            // fallback
-          }
+      } else {
+        try {
+          highlighted = hljs.highlightAuto(text).value;
+        } catch {
+          highlighted = escapeHtml(text);
         }
-        codeElement.classList.add('hljs');
-      });
+      }
 
-      // Sanitize
-      return DOMPurify.sanitize(container.innerHTML, {
-        ADD_ATTR: ['target', 'id', 'class'],
+      return `<pre dir="ltr"><code class="hljs${langClass}">${highlighted}</code></pre>\n`;
+    };
+
+    renderer.codespan = function ({ text }: Tokens.Codespan) {
+      return `<code dir="ltr">${escapeHtml(text)}</code>`;
+    };
+
+    renderer.link = function ({ href, title, tokens }: Tokens.Link) {
+      const innerHtml = this.parser.parseInline(tokens);
+      if (!isSafeHref(href)) {
+        return innerHtml;
+      }
+
+      const safeHref = escapeHtml(href);
+      const titleAttr = title ? ` title="${escapeHtml(title)}"` : '';
+      const isExternal = /^(https?:|mailto:|tel:)/i.test(href.trim());
+      const targetAttrs = isExternal ? ' target="_blank" rel="noopener noreferrer"' : '';
+
+      return `<a href="${safeHref}"${titleAttr}${targetAttrs}>${innerHtml}</a>`;
+    };
+
+    const instance = new Marked({
+      gfm: true,
+      breaks: true,
+      renderer,
+    });
+
+    const rawHtml = instance.parse(markdown) as string;
+    const sanitizer = customSanitizer || (DOMPurify as unknown as SanitizerLike);
+
+    if (sanitizer && typeof sanitizer.sanitize === 'function' && sanitizer.isSupported !== false) {
+      return sanitizer.sanitize(rawHtml, {
+        ADD_ATTR: ['target', 'rel', 'id', 'class', 'dir'],
+        FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form'],
+        FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'onfocus', 'onblur'],
+        ALLOW_UNKNOWN_PROTOCOLS: false,
       });
     }
 
-    return DOMPurify.sanitize(rawHtml);
+    return rawHtml;
   } catch (error) {
     console.error('Error rendering markdown:', error);
     return `<div class="p-4 bg-red-950/40 text-red-300 rounded border border-red-800">خطا در پردازش مارک‌داون</div>`;

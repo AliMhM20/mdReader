@@ -9,95 +9,91 @@ export interface SampleFile {
 export const SAMPLE_FILES: SampleFile[] = [
   {
     id: 'persian-guide',
-    name: 'راهنمای جامع فارسی.md',
-    description: 'راهنمای کامل امکانات و ساختارهای مختلف مارک‌داون به زبان فارسی',
+    name: 'راهنمای فرمت‌های مارک‌داون.md',
+    description: 'راهنمای سریع و کاربردی نحوه نوشتن ساختارهای مارک‌داون به فارسی',
     language: 'fa',
-    content: `# راهنمای جامع قالب‌بندی مارک‌داون 📝
+    content: `# راهنمای سریع نشانه‌گذاری مارک‌داون (Markdown)
 
-به برنامه **نمایش‌دهنده و مبدل مارک‌داون برای ویندوز** خوش آمدید! این سند نمونه‌ای از قابلیت‌های غنی و پشتیبانی کامل از زبان فارسی است.
-
----
-
-## ۱. تیترها و سلسله‌مراتب متنی
-
-متن‌های مارک‌داون ساختار منظمی با تیترهای سطح ۱ تا ۶ دارند:
-### زیرتیتر سطح ۳
-#### تیتر سطح ۴ برای جزئیات
-
-> **نکته مهم:** شما می‌توانید هر فایلی با پسوند \`.md\` یا \`.txt\` را با کشیدن و رها کردن (Drag & Drop) در صفحه بیندازید تا بلافاصله با استایل زیبا رندر شود.
+مارک‌داون روشی ساده، سریع و استاندارد برای فرمت‌بندی متن است. در زیر مهم‌ترین ساختارهای آن را به صورت خلاصه مشاهده می‌کنید:
 
 ---
 
-## ۲. لیست‌ها و وظایف (Task Lists)
-
-امکان ایجاد انواع فهرست‌های شماره‌دار و نشانه‌دار:
-
-- [x] قابلیت کشیدن و رها کردن فایل‌ها (Drag & Drop)
-- [x] نمایش تمیز و استاندارد کدهای برنامه‌نویسی
-- [x] خروجی مستقیم با فرمت **PDF** (دانلود مستقیم و چاپ ویندوز)
-- [x] ذخیره با فرمت متن ساده (**TXT**) بدون علائم مارک‌داون
-- [ ] ذخیره در حافظه ابری (به‌زودی)
-
-### مراحل ساده استفاده:
-1. فایل \`.md\` خود را در پنجره رها کنید یا روی دکمه «باز کردن فایل» کلیک کنید.
-2. پیش‌نمایش را بررسی و در صورت نیاز ویرایش کنید.
-3. با یک کلیک خروجی **PDF** یا **Text** بگیرید!
+## ۱. تیترها (Headings)
+برای ایجاد تیتر در سطوح مختلف، علامت \`#\` را در ابتدای خط بگذارید:
+\`\`\`markdown
+# تیتر اصلی (سطح ۱)
+## تیتر بخش (سطح ۲)
+### زیرتیتر (سطح ۳)
+#### تیتر جزئیات (سطح ۴)
+\`\`\`
 
 ---
 
-## ۳. جدول مقایسه فرمت‌های خروجی
-
-| فرمت خروجی | کاربرد اصلی | مزیت |
-| :--- | :--- | :--- |
-| **PDF** | گزارش‌ها، ارائه‌ها و اسناد رسمی | حفظ دقیق فونت، استایل و صفحه‌بندی |
-| **Text (.txt)** | استفاده در سیستم‌های متنی | حذف خودکار تگ‌های مارک‌داون و متن خالص |
-| **Markdown (.md)** | ویرایش مجدد در گیت‌هاب و ویرایشگرها | استاندارد جهانی متنی |
-| **HTML** | اشتراک‌گذاری تحت وب | قابل باز شدن در هر مرورگری بدون نیاز به ابزار خاص |
+## ۲. استایل و تأکید روی کلمات
+- **متن پررنگ (Bold):** دو ستاره در طرفین \`**متن پررنگ**\`
+- *متن مورب (Italic):* یک ستاره در طرفین \`*متن مورب*\`
+- ~~متن خط‌خورده (Strikethrough):~~ دو علامت مد \`~~متن خط خورده~~\`
+- \`کد درون‌خطی (Inline Code):\` داخل دو بک‌تیک \`\`\`کد نمونه\`\`\`
 
 ---
 
-## ۴. قطعه کدهای برنامه‌نویسی با Syntax Highlighting
+## ۳. لیست‌ها و چک‌لیست‌ها
+### لیست بدون شماره:
+- مورد اول
+- مورد دوم
+  - زیرمجموعه مورد دوم
+- مورد سوم
 
-کدهای زبان‌های مختلف مانند JavaScript, Python, Bash, HTML با رنگ‌آمیزی استاندارد نمایش داده می‌شوند:
+### لیست شماره‌دار ترتیبی:
+1. گام نخست: فایل خود را وارد کنید
+2. گام دوم: متن را مشاهده یا ویرایش نمایید
+3. گام سوم: در صورت نیاز خروجی PDF یا Text بگیرید
+
+### چک‌لیست وظایف:
+- [x] مطالعه راهنما
+- [x] تست باز کردن فایل
+- [ ] ذخیره و خروجی گرفتن
+
+---
+
+## ۴. نقل‌قول‌ها (Blockquotes)
+برای برجسته‌سازی نقل‌قول‌ها از \`>\` در ابتدای خط استفاده کنید:
+
+> «سادگی بالاترین درجه زیبایی و کمال در طراحی است.»
+> — لئوناردو داوینچی
+
+---
+
+## ۵. قطعه‌کدهای برنامه‌نویسی (Code Blocks)
+برای قرار دادن بلوک‌های کد با هایلایت سینتکس:
 
 \`\`\`javascript
-// تابع استخراج آمار متن مارک‌داون
-function analyzeMarkdown(content) {
-  const words = content.trim().split(/\\s+/).length;
-  const readingTime = Math.ceil(words / 200);
-  
-  return {
-    wordCount: words,
-    estimatedMinutes: readingTime,
-    status: 'آماده خروجی گرفتن'
-  };
+function calculateReadingTime(text) {
+  const words = text.trim().split(/\\s+/).length;
+  return Math.ceil(words / 200);
 }
-
-console.log(analyzeMarkdown("متن تستی فارسی"));
+console.log(calculateReadingTime("نمونه متن"));
 \`\`\`
 
 \`\`\`python
-# نمونه اسکریپت پایتون
-def export_document(filename, format_type):
-    print(f"در حال صدور فایل {filename} با فرمت {format_type}...")
-    return True
+# تابعی برای محاسبه مجموع
+def add_numbers(a, b):
+    return a + b
 \`\`\`
 
 ---
 
-## ۵. نقل‌قول‌ها و یادداشت‌های ویژه
-
-> «سادگی بالاترین درجه پیچیدگی است.»
-> — لئوناردو داوینچی
-
-کلمات کلیدی درون متنی به صورت \`inline code\`، متن **پررنگ (Bold)**، *ایتالیک (Italic)*، و ~~خط‌خورده (Strikethrough)~~ به زیبایی قابل مشاهده هستند.
+## ۶. جدول‌ها (Tables)
+| عنوان ستون ۱ | عنوان ستون ۲ | وضعیت |
+| :--- | :---: | ---: |
+| داده نمونه الف | مقدار وسط‌چین | تایید شده |
+| داده نمونه ب | ۱۰۰٪ | در حال پردازش |
 
 ---
 
-## ۶. خروجی گرفتن
-برای ذخیره این فایل:
-1. روی دکمه **«ذخیره / خروجی»** در نوار ابزار بالا کلیک کنید.
-2. گزینه **«ذخیره به عنوان PDF»** یا **«ذخیره به عنوان فایل متنی (TXT)»** را انتخاب کنید.
+## ۷. پیوندها و تصاویر
+- پیوند (Link): \`[نام پیوند](https://example.com)\`
+- تصویر (Image): \`![متن جایگزین](https://picsum.photos/600/240)\`
 `
   },
   {
@@ -118,6 +114,7 @@ A lightning-fast, sleek desktop Markdown viewer, live editor, and document expor
 ## ✨ Key Features
 
 - **Drag & Drop**: Seamlessly drop any \`.md\`, \`.markdown\`, or \`.txt\` file anywhere on the application window.
+- **Multi-Document View**: Open multiple files simultaneously and view 2 or 3 documents side-by-side.
 - **Flawless Formatting**: Full GitHub Flavored Markdown (GFM) support, including tables, task lists, code blocks with syntax highlighting, and blockquotes.
 - **Export to PDF**: Generate high-fidelity vector PDF files directly or utilize the native Windows Print to PDF engine.
 - **Export to Plain Text**: Strip markdown tokens and download clean, structured plain text ready for copy-pasting.
@@ -146,12 +143,13 @@ npm run dev
 ## 📊 Feature Matrix
 
 | Feature | Supported | Export Formats |
-| :--- | :---: | :--- |
+| :--- | :---: | ---: |
 | Live Preview | ✅ | Instant HTML |
 | PDF Export | ✅ | Vector & Print |
 | TXT Export | ✅ | Clean stripped text |
 | Code Highlighting | ✅ | 50+ languages |
-| RTL / Persian | ✅ | Vazirmatn font |
+| Multi-Pane View | ✅ | Side-by-side (2 or 3 files) |
+| Persian Fonts | ✅ | Sahel, Vazirmatn, Shabnam |
 
 ---
 
@@ -200,8 +198,6 @@ npm run dev
 | :--- | :---: |
 | داده ۱ | داده ۲ |
 \`\`\`
-
-با کلیک روی دکمه خروجی PDF در نوار بالا، می‌توانید نسخه چاپی شکیل این برگه تقلب را دریافت کنید!
 `
   }
 ];

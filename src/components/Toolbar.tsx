@@ -16,6 +16,7 @@ import {
   AlignRight,
   AlignLeft,
   ChevronDown,
+  FilePlus2,
 } from 'lucide-react';
 import { SAMPLE_FILES, SampleFile } from '../data/sampleFiles';
 import { FontSelector } from './FontSelector';
@@ -32,11 +33,15 @@ interface ToolbarProps {
   onThemeChange: (theme: ThemeMode) => void;
   direction: DirectionMode;
   onDirectionChange: (dir: DirectionMode) => void;
-  onOpenFile: (file: File) => void;
+  onOpenFile?: (file: File) => void;
+  onOpenFiles?: (files: File[]) => void;
+  onOpenPicker?: () => void;
+  onNewBlankFile: () => void;
   onSelectSample: (sample: SampleFile) => void;
   onOpenExportModal: () => void;
   onQuickPrintPdf: () => void;
   onQuickSaveText: () => void;
+  hasActiveFile: boolean;
   isTocOpen: boolean;
   onToggleToc: () => void;
   zoomLevel: number;
@@ -57,10 +62,14 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   direction,
   onDirectionChange,
   onOpenFile,
+  onOpenFiles,
+  onOpenPicker,
+  onNewBlankFile,
   onSelectSample,
   onOpenExportModal,
   onQuickPrintPdf,
   onQuickSaveText,
+  hasActiveFile,
   isTocOpen,
   onToggleToc,
   zoomLevel,
@@ -84,14 +93,27 @@ export const Toolbar: React.FC<ToolbarProps> = ({
         setShowSamplesMenu(false);
       }
     };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && showSamplesMenu) {
+        setShowSamplesMenu(false);
+      }
+    };
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [showSamplesMenu]);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      onOpenFile(file);
+    const files = e.target.files;
+    if (files && files.length > 0) {
+      if (onOpenFiles) {
+        onOpenFiles(Array.from(files));
+      } else if (onOpenFile) {
+        onOpenFile(files[0]);
+      }
     }
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
@@ -100,16 +122,18 @@ export const Toolbar: React.FC<ToolbarProps> = ({
 
   return (
     <div
-      className={`no-print border-b px-3 py-2 flex flex-wrap items-center justify-between gap-2 z-20 text-xs transition-colors ${
+      className={`no-print border-b px-3 py-1.5 flex flex-wrap items-center justify-between gap-1.5 z-20 text-xs transition-colors ${
         isDark
           ? 'bg-[#181a1d] border-[#25282f] text-[#c7c5bc]'
           : 'bg-[#f4f2ea] border-[#dedacf] text-[#34373d]'
       }`}
+      dir="rtl"
       data-testid="main-toolbar"
     >
       <input
         ref={fileInputRef}
         type="file"
+        multiple
         accept=".md,.markdown,.txt,.text"
         className="hidden"
         onChange={handleFileChange}
@@ -119,8 +143,8 @@ export const Toolbar: React.FC<ToolbarProps> = ({
       {/* Group 1: File Actions & Typography */}
       <div className="flex items-center gap-1.5 flex-wrap">
         <button
-          onClick={() => fileInputRef.current?.click()}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded font-medium border transition-all active:scale-[0.98] ${
+          onClick={() => (onOpenPicker ? onOpenPicker() : fileInputRef.current?.click())}
+          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded font-medium border transition-all active:scale-[0.98] ${
             isDark
               ? 'bg-[#252930] hover:bg-[#2d323b] text-[#edece6] border-[#383e49]'
               : 'bg-[#e4e1d6] hover:bg-[#dcd8cb] text-[#1e2022] border-[#cdc8b9]'
@@ -132,7 +156,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           <span>باز کردن فایل</span>
         </button>
 
-        {/* Samples Dropdown */}
+        {/* Samples & New Document Dropdown */}
         <div className="relative" ref={samplesMenuRef}>
           <button
             onClick={() => setShowSamplesMenu(!showSamplesMenu)}
@@ -141,7 +165,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
                 ? 'bg-[#1e2227] hover:bg-[#252a30] text-[#c7c5bc] border-[#2c323b]'
                 : 'bg-[#ebe9e1] hover:bg-[#e4e1d7] text-[#34373d] border-[#d7d3c7]'
             }`}
-            title="فایل‌های نمونه پیش‌فرض"
+            title="فایل‌های نمونه پیش‌فرض و سند جدید"
             aria-label="انتخاب فایل نمونه"
           >
             <BookOpen className="w-3.5 h-3.5 opacity-70" />
@@ -151,12 +175,26 @@ export const Toolbar: React.FC<ToolbarProps> = ({
 
           {showSamplesMenu && (
             <div
-              className={`absolute top-full mt-1.5 right-0 w-64 rounded-md shadow-xl border py-1 z-50 text-right ${
+              className={`absolute top-full mt-1.5 right-0 w-64 max-w-[calc(100vw-1.5rem)] rounded-md shadow-xl border py-1 z-50 text-right ${
                 isDark
                   ? 'bg-[#1b1e22] border-[#2f353f] text-[#edece6]'
                   : 'bg-[#faf9f5] border-[#dbd8ce] text-[#1e2022]'
               }`}
             >
+              <button
+                onClick={() => {
+                  onNewBlankFile();
+                  setShowSamplesMenu(false);
+                }}
+                className={`w-full text-right px-3 py-2 flex items-center gap-2 border-b transition-colors ${
+                  isDark
+                    ? 'border-[#292e37] hover:bg-[#252a30] text-[#c67d58]'
+                    : 'border-[#e5e2d8] hover:bg-[#ede9df] text-[#8f4b2d]'
+                }`}
+              >
+                <FilePlus2 className="w-3.5 h-3.5 shrink-0" />
+                <span className="font-semibold text-xs">ایجاد سند خالی جدید</span>
+              </button>
               <div
                 className={`px-3 py-1.5 text-[10px] font-semibold tracking-wider uppercase border-b ${
                   isDark ? 'border-[#292e37] text-[#8e8d85]' : 'border-[#e5e2d8] text-[#716f67]'
@@ -186,8 +224,9 @@ export const Toolbar: React.FC<ToolbarProps> = ({
         {/* Table of Contents Toggle */}
         <button
           onClick={onToggleToc}
-          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded border transition-colors ${
-            isTocOpen
+          disabled={!hasActiveFile}
+          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded border transition-colors disabled:opacity-45 ${
+            isTocOpen && hasActiveFile
               ? isDark
                 ? 'bg-[#292f39] text-white border-[#424b5a]'
                 : 'bg-[#dfdcce] text-[#1a1a1a] border-[#c0bba9]'
@@ -227,7 +266,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
       >
         <button
           onClick={() => onViewModeChange('preview')}
-          className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs transition-all ${
+          className={`flex items-center gap-1.5 px-2 py-1 rounded text-xs transition-all ${
             viewMode === 'preview'
               ? isDark
                 ? 'bg-[#242930] text-white font-medium shadow-sm'
@@ -238,11 +277,11 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           aria-label="حالت فقط پیش‌نمایش"
         >
           <Eye className="w-3.5 h-3.5" />
-          <span className="hidden md:inline">پیش‌نمایش</span>
+          <span className="hidden lg:inline">پیش‌نمایش</span>
         </button>
         <button
           onClick={() => onViewModeChange('split')}
-          className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs transition-all ${
+          className={`flex items-center gap-1.5 px-2 py-1 rounded text-xs transition-all ${
             viewMode === 'split'
               ? isDark
                 ? 'bg-[#242930] text-white font-medium shadow-sm'
@@ -253,11 +292,11 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           aria-label="حالت نمای دوتایی ادیتور و پیش‌نمایش"
         >
           <Columns className="w-3.5 h-3.5" />
-          <span className="hidden md:inline">نمای دوتایی</span>
+          <span className="hidden lg:inline">نمای دوتایی</span>
         </button>
         <button
           onClick={() => onViewModeChange('raw')}
-          className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs transition-all ${
+          className={`flex items-center gap-1.5 px-2 py-1 rounded text-xs transition-all ${
             viewMode === 'raw'
               ? isDark
                 ? 'bg-[#242930] text-white font-medium shadow-sm'
@@ -268,16 +307,16 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           aria-label="حالت ویرایشگر خام"
         >
           <Code2 className="w-3.5 h-3.5" />
-          <span className="hidden md:inline">کد خام</span>
+          <span className="hidden lg:inline">کد خام</span>
         </button>
       </div>
 
       {/* Group 3: Primary Exports (PDF & Text) */}
       <div className="flex items-center gap-1.5 flex-wrap">
-        {/* Quick PDF Button */}
         <button
           onClick={onQuickPrintPdf}
-          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded border transition-colors ${
+          disabled={!hasActiveFile}
+          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded border transition-colors disabled:opacity-45 ${
             isDark
               ? 'bg-[#21262d] hover:bg-[#2b313a] text-[#edece6] border-[#363d47]'
               : 'bg-[#e5e1d4] hover:bg-[#dbd6c6] text-[#202226] border-[#cec9b8]'
@@ -289,10 +328,10 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           <span className="font-semibold">PDF</span>
         </button>
 
-        {/* Quick TXT Button */}
         <button
           onClick={onQuickSaveText}
-          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded border transition-colors ${
+          disabled={!hasActiveFile}
+          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded border transition-colors disabled:opacity-45 ${
             isDark
               ? 'bg-[#21262d] hover:bg-[#2b313a] text-[#edece6] border-[#363d47]'
               : 'bg-[#e5e1d4] hover:bg-[#dbd6c6] text-[#202226] border-[#cec9b8]'
@@ -301,18 +340,18 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           aria-label="ذخیره به عنوان متن"
         >
           <FileText className="w-3.5 h-3.5 opacity-80" />
-          <span className="font-semibold">متن (TXT)</span>
+          <span className="font-semibold hidden sm:inline">متن (TXT)</span>
         </button>
 
-        {/* Full Export Modal Trigger */}
         <button
           onClick={onOpenExportModal}
-          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded border transition-colors font-medium ${
+          disabled={!hasActiveFile}
+          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded border transition-colors font-medium disabled:opacity-45 ${
             isDark
               ? 'bg-[#1b1e22] hover:bg-[#242930] text-[#c7c5bc] border-[#2e343e]'
               : 'bg-[#edeae0] hover:bg-[#e4e0d4] text-[#34373d] border-[#d8d3c5]'
           }`}
-          title="پنجره کامل ذخیره و خروجی"
+          title="پنجره کامل ذخیره و خروجی (Ctrl+S)"
           aria-label="خروجی و ذخیره"
         >
           <FileDown className="w-3.5 h-3.5 opacity-80" />
@@ -321,8 +360,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
       </div>
 
       {/* Group 4: Classic Controls (Zoom, Direction, Dark/Light Theme) */}
-      <div className="flex items-center gap-2">
-        {/* Zoom */}
+      <div className="flex items-center gap-1.5">
         <div
           className={`flex items-center rounded border p-0.5 ${
             isDark ? 'bg-[#131517] border-[#272b32]' : 'bg-[#e4e2d8] border-[#d0ccc0]'
@@ -353,7 +391,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           </button>
         </div>
 
-        {/* Direction Switcher */}
         <div
           className={`hidden sm:flex items-center rounded border p-0.5 ${
             isDark ? 'bg-[#131517] border-[#272b32]' : 'bg-[#e4e2d8] border-[#d0ccc0]'
@@ -402,7 +439,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           </button>
         </div>
 
-        {/* Clean Minimal Dark / Light Toggle */}
         <button
           onClick={() => onThemeChange(isDark ? 'light' : 'dark')}
           className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded border transition-colors ${
@@ -410,18 +446,18 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               ? 'bg-[#1e2227] hover:bg-[#262c33] text-[#edece6] border-[#313740]'
               : 'bg-[#e7e4d8] hover:bg-[#ddd9cb] text-[#1e2022] border-[#d1ccbe]'
           }`}
-          title={isDark ? "تغییر به تم روشن" : "تغییر به تم تاریک"}
-          aria-label={isDark ? "تغییر به تم روشن" : "تغییر به تم تاریک"}
+          title={isDark ? 'تغییر به تم روشن' : 'تغییر به تم تاریک'}
+          aria-label={isDark ? 'تغییر به تم روشن' : 'تغییر به تم تاریک'}
         >
           {isDark ? (
             <>
               <Sun className="w-3.5 h-3.5 text-[#e5a872]" />
-              <span className="text-[11px] font-medium hidden md:inline">روشن</span>
+              <span className="text-[11px] font-medium hidden xl:inline">روشن</span>
             </>
           ) : (
             <>
               <Moon className="w-3.5 h-3.5 text-[#3b4b68]" />
-              <span className="text-[11px] font-medium hidden md:inline">تاریک</span>
+              <span className="text-[11px] font-medium hidden xl:inline">تاریک</span>
             </>
           )}
         </button>

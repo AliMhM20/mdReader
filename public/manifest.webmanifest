@@ -1,0 +1,18 @@
+{
+  "name": "Markdown Studio",
+  "short_name": "Markdown Studio",
+  "description": "Windows-style Markdown viewer, editor, and exporter for Persian & English documents.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#141619",
+  "theme_color": "#141619",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

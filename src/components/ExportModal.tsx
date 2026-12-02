@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   FileDown,
@@ -17,7 +17,7 @@ import {
   exportAsText,
   exportAsMarkdown,
   exportAsHtml,
-  exportAsPdf,
+  exportAsPdfFromHtml,
   printDocument,
   copyContent,
 } from '../utils/exportUtils';
@@ -30,11 +30,11 @@ interface ExportModalProps {
   markdown: string;
   renderedHtml: string;
   fileName: string;
-  previewElement: HTMLElement | null;
   theme: 'dark' | 'light';
   isRtl: boolean;
   selectedPersianFont: FontOption;
   selectedEnglishFont: FontOption;
+  onMarkSaved?: () => void;
 }
 
 export const ExportModal: React.FC<ExportModalProps> = ({
@@ -43,15 +43,27 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   markdown,
   renderedHtml,
   fileName,
-  previewElement,
   theme,
   isRtl,
   selectedPersianFont,
   selectedEnglishFont,
+  onMarkSaved,
 }) => {
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [pdfProgress, setPdfProgress] = useState('');
+  const [pdfError, setPdfError] = useState<string | null>(null);
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isExportingPdf) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, isExportingPdf, onClose]);
 
   if (!isOpen) return null;
 
@@ -66,6 +78,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
   const handleSaveMarkdown = () => {
     exportAsMarkdown(markdown, `${baseName}.md`);
+    onMarkSaved?.();
     onClose();
   };
 
@@ -82,28 +95,33 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   };
 
   const handleDirectPdf = async () => {
-    if (!previewElement) {
-      alert('المان سند در دسترس نیست');
-      return;
-    }
-
     try {
+      setPdfError(null);
       setIsExportingPdf(true);
-      await exportAsPdf(previewElement, `${baseName}.pdf`, (status) => {
-        setPdfProgress(status);
+      await exportAsPdfFromHtml({
+        htmlContent: renderedHtml,
+        filename: `${baseName}.pdf`,
+        isRtl,
+        persianFontFamily: selectedPersianFont.family,
+        englishFontFamily: selectedEnglishFont.family,
+        onProgress: (status) => setPdfProgress(status),
       });
       setIsExportingPdf(false);
+      setPdfProgress('');
       onClose();
     } catch (err) {
       console.error(err);
       setIsExportingPdf(false);
-      setPdfProgress('خطا در تولید PDF. لطفاً از گزینه پرینت استفاده کنید.');
+      setPdfProgress('');
+      setPdfError('خطا در تولید فایل PDF. لطفاً از گزینه چاپ ویندوز (Print to PDF) استفاده کنید.');
     }
   };
 
   const handlePrintToPdf = () => {
-    printDocument();
     onClose();
+    setTimeout(() => {
+      printDocument();
+    }, 50);
   };
 
   const handleCopyText = async () => {
@@ -129,6 +147,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       className={`fixed inset-0 z-50 flex items-center justify-center p-4 animate-in fade-in duration-100 ${
         isDark ? 'bg-black/75' : 'bg-black/35'
       }`}
+      onClick={() => {
+        if (!isExportingPdf) onClose();
+      }}
       role="dialog"
       aria-modal="true"
       aria-labelledby="export-modal-title"
@@ -139,6 +160,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             ? 'bg-[#181a1d] border-[#2e333b] text-[#edece6]'
             : 'bg-[#faf9f5] border-[#dbd8ce] text-[#1e2022]'
         }`}
+        onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}
         <div
@@ -167,7 +189,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           </div>
           <button
             onClick={onClose}
-            className={`p-1.5 rounded opacity-70 hover:opacity-100 transition-colors ${
+            disabled={isExportingPdf}
+            className={`p-1.5 rounded opacity-70 hover:opacity-100 transition-colors disabled:opacity-40 ${
               isDark ? 'hover:bg-[#252a30]' : 'hover:bg-[#e4e0d4]'
             }`}
             aria-label="بستن"
@@ -191,13 +214,25 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             </div>
           )}
 
+          {pdfError && (
+            <div
+              className={`p-2.5 border rounded flex items-center gap-2 ${
+                isDark
+                  ? 'bg-[#2a1717] border-[#5e2727] text-[#fca5a5]'
+                  : 'bg-[#fee2e2] border-[#fca5a5] text-[#991b1b]'
+              }`}
+            >
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>{pdfError}</span>
+            </div>
+          )}
+
           {/* Section: PDF Exports */}
           <div>
             <h3 className="text-[11px] font-bold uppercase tracking-wider opacity-60 mb-2">
               خروجی PDF (سند نهایی)
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {/* Option 1: Native Print to PDF */}
               <button
                 onClick={handlePrintToPdf}
                 className={`flex flex-col text-right p-3 rounded border transition-all text-current ${
@@ -217,9 +252,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 </p>
               </button>
 
-              {/* Option 2: Direct PDF File */}
               <button
-                onClick={handleDirectPdf}
+                onClick={() => void handleDirectPdf()}
                 disabled={isExportingPdf}
                 className={`flex flex-col text-right p-3 rounded border transition-all disabled:opacity-50 text-current ${
                   isDark
@@ -238,7 +272,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   )}
                 </div>
                 <p className="text-[10px] opacity-70 leading-relaxed">
-                  {isExportingPdf ? pdfProgress || 'در حال آماده‌سازی...' : 'تولید فایل مستقیم بدون نمایش پنجره پرینت'}
+                  {isExportingPdf ? pdfProgress || 'در حال آماده‌سازی...' : 'تولید فایل تمیز چاپی بدون نمایش پنجره پرینت'}
                 </p>
               </button>
             </div>
@@ -250,7 +284,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               خروجی فایل متنی (Text)
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {/* Plain Text (.txt) */}
               <button
                 onClick={handleSaveText}
                 className={`flex flex-col text-right p-3 rounded border transition-all text-current ${
@@ -270,7 +303,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 </p>
               </button>
 
-              {/* Markdown (.md) */}
               <button
                 onClick={handleSaveMarkdown}
                 className={`flex flex-col text-right p-3 rounded border transition-all text-current ${
@@ -311,7 +343,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               </button>
 
               <button
-                onClick={handleCopyText}
+                onClick={() => void handleCopyText()}
                 className={`p-2.5 rounded border flex items-center justify-between text-[11px] transition-colors ${
                   isDark
                     ? 'bg-[#1a1c20] hover:bg-[#22262d] border-[#2c323b]'
@@ -323,7 +355,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               </button>
 
               <button
-                onClick={handleCopyRichHtml}
+                onClick={() => void handleCopyRichHtml()}
                 className={`p-2.5 rounded border flex items-center justify-between text-[11px] transition-colors ${
                   isDark
                     ? 'bg-[#1a1c20] hover:bg-[#22262d] border-[#2c323b]'
@@ -358,7 +390,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         >
           <button
             onClick={onClose}
-            className={`px-4 py-1.5 rounded text-xs font-medium border transition-colors ${
+            disabled={isExportingPdf}
+            className={`px-4 py-1.5 rounded text-xs font-medium border transition-colors disabled:opacity-40 ${
               isDark
                 ? 'bg-[#22262d] hover:bg-[#2a3038] text-[#edece6] border-[#313740]'
                 : 'bg-[#e4e1d6] hover:bg-[#dad5c7] text-[#1e2022] border-[#cdc8b9]'

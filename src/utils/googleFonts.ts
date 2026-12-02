@@ -1,24 +1,30 @@
-export interface FontOption {
-  id: string;
-  name: string;
-  family: string;
-  category: 'sans' | 'serif' | 'mono' | 'display' | 'traditional';
-  description?: string;
-  previewText?: string;
-}
+import type { FontOption } from '../data/fonts.ts';
+
+export type { FontOption };
 
 const STORAGE_KEY = 'md_viewer_custom_fonts';
 
+function formatWordPreservingAcronym(word: string): string {
+  if (!word) return '';
+  if (word === word.toUpperCase() && /^[A-Z0-9-]+$/.test(word) && word.length <= 5) {
+    return word;
+  }
+  if (word.charAt(0) === word.charAt(0).toUpperCase() && /[a-z]/.test(word)) {
+    return word;
+  }
+  return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+}
+
 /**
  * Format user-entered font name for Google Fonts API
- * Example: "roboto slab" -> "Roboto+Slab"
+ * Example: "roboto slab" -> "Roboto+Slab", "IBM Plex Sans" -> "IBM+Plex+Sans"
  */
 export function formatFontFamilyForUrl(name: string): string {
   if (!name) return '';
   return name
     .trim()
     .split(/\s+/)
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+    .map(formatWordPreservingAcronym)
     .join('+');
 }
 
@@ -30,15 +36,33 @@ export function formatFontDisplayName(name: string): string {
   return name
     .trim()
     .split(/\s+/)
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+    .map(formatWordPreservingAcronym)
     .join(' ');
+}
+
+/**
+ * Extract primary font name from FontOption for CSS2 API hydration
+ */
+export function extractGoogleFontQueryName(font: Pick<FontOption, 'family' | 'googleFamily'>): string {
+  if (font.googleFamily) return font.googleFamily;
+  const firstSegment = font.family.split(',')[0]?.trim() || '';
+  return firstSegment.replace(/^['"]|['"]$/g, '').trim();
 }
 
 /**
  * Build Google Fonts CSS URL
  */
-export function buildGoogleFontUrl(fontName: string): string {
+export function buildGoogleFontUrl(
+  fontName: string,
+  variant: 'full' | 'basic' | 'minimal' = 'full'
+): string {
   const formatted = formatFontFamilyForUrl(fontName);
+  if (variant === 'minimal') {
+    return `https://fonts.googleapis.com/css2?family=${formatted}&display=swap`;
+  }
+  if (variant === 'basic') {
+    return `https://fonts.googleapis.com/css2?family=${formatted}:wght@400;700&display=swap`;
+  }
   return `https://fonts.googleapis.com/css2?family=${formatted}:ital,wght@0,300;0,400;0,600;0,700;1,400&display=swap`;
 }
 
@@ -53,7 +77,6 @@ export function validateFontName(name: string): { valid: boolean; error?: string
   if (trimmed.length < 2) {
     return { valid: false, error: 'نام فونت بیش از حد کوتاه است.' };
   }
-  // Google font names are in English/Latin letters, numbers, spaces, and hyphens
   if (!/^[a-zA-Z0-9\s-]+$/.test(trimmed)) {
     return {
       valid: false,
@@ -88,6 +111,11 @@ export const KNOWN_ARABIC_GOOGLE_FONTS = new Set([
   'reem kufi',
   'vazirmatn',
   'lalezar',
+  'readex pro',
+  'ibm plex sans arabic',
+  'baloo bhaijaan 2',
+  'alexandria',
+  'rubik',
 ]);
 
 /**
@@ -95,7 +123,10 @@ export const KNOWN_ARABIC_GOOGLE_FONTS = new Set([
  */
 export function detectFontLanguage(fontName: string): 'fa' | 'en' {
   const lower = fontName.trim().toLowerCase();
-  if (KNOWN_ARABIC_GOOGLE_FONTS.has(lower) || lower.includes('arabic')) {
+  if (
+    KNOWN_ARABIC_GOOGLE_FONTS.has(lower) ||
+    /(arabic|persian|farsi|vazir|iran|naskh|kufi|nastaliq)/i.test(lower)
+  ) {
     return 'fa';
   }
   return 'en';
@@ -106,8 +137,13 @@ export function detectFontLanguage(fontName: string): 'fa' | 'en' {
  */
 export function injectFontStylesheet(url: string, id: string): void {
   if (typeof document === 'undefined') return;
-  const existing = document.getElementById(id);
-  if (existing) return;
+  const existing = document.getElementById(id) as HTMLLinkElement | null;
+  if (existing) {
+    if (existing.href !== url) {
+      existing.href = url;
+    }
+    return;
+  }
 
   const link = document.createElement('link');
   link.id = id;
@@ -117,13 +153,12 @@ export function injectFontStylesheet(url: string, id: string): void {
 }
 
 /**
- * Fetch and validate Google Font with simple, non-technical Persian error messages
+ * Fetch and validate Google Font with automatic weight-axis fallback
  */
 export async function fetchAndLoadGoogleFont(
   fontName: string,
   userSelectedCategory?: 'fa' | 'en'
 ): Promise<{ success: boolean; font?: FontOption; error?: string }> {
-  // 1. Check local internet connectivity
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     return {
       success: false,
@@ -131,44 +166,56 @@ export async function fetchAndLoadGoogleFont(
     };
   }
 
-  // 2. Validate font name
   const validation = validateFontName(fontName);
   if (!validation.valid) {
     return { success: false, error: validation.error };
   }
 
   const displayName = formatFontDisplayName(fontName);
-  const url = buildGoogleFontUrl(displayName);
   const linkId = `gfont-${displayName.toLowerCase().replace(/[^a-z0-9]/g, '-')}`;
+  const variants: Array<'full' | 'basic' | 'minimal'> = ['full', 'basic', 'minimal'];
 
   try {
-    // 3. Make fetch request to Google Fonts CSS API
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 12000); // 12s timeout
+    let resolvedUrl = '';
+    let lastStatus = 0;
 
-    const response = await fetch(url, {
-      method: 'GET',
-      signal: controller.signal,
-    });
-    clearTimeout(timeoutId);
+    for (const variant of variants) {
+      const candidateUrl = buildGoogleFontUrl(displayName, variant);
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 12000);
 
-    // 4. Handle response status
-    if (response.status === 400 || response.status === 404) {
-      return {
-        success: false,
-        error: `فونتی با نام «${displayName}» در گوگل فونتز پیدا نشد. لطفاً املای انگلیسی نام فونت را چک کنید (مثال: Roboto یا Amiri).`,
-      };
+      const response = await fetch(candidateUrl, {
+        method: 'GET',
+        signal: controller.signal,
+      });
+      clearTimeout(timeoutId);
+      lastStatus = response.status;
+
+      if (response.ok) {
+        resolvedUrl = candidateUrl;
+        break;
+      }
+
+      if (response.status !== 400) {
+        break;
+      }
     }
 
-    if (!response.ok) {
+    if (!resolvedUrl) {
+      if (lastStatus === 400 || lastStatus === 404) {
+        return {
+          success: false,
+          error: `فونتی با نام «${displayName}» در گوگل فونتز پیدا نشد. لطفاً املای انگلیسی نام فونت را چک کنید (مثال: Roboto یا Amiri).`,
+        };
+      }
+
       return {
         success: false,
         error: 'سرور گوگل فونتز در حال حاضر با کندی مواجه است. لطفاً چند لحظه دیگر دوباره تلاش کنید.',
       };
     }
 
-    // 5. Successfully received CSS -> inject stylesheet into document
-    injectFontStylesheet(url, linkId);
+    injectFontStylesheet(resolvedUrl, linkId);
 
     const detectedLang = userSelectedCategory || detectFontLanguage(displayName);
 
@@ -176,6 +223,7 @@ export async function fetchAndLoadGoogleFont(
       id: `google-${displayName.toLowerCase().replace(/[^a-z0-9]/g, '-')}`,
       name: `${displayName} (گوگل فونت)`,
       family: `'${displayName}', system-ui, sans-serif`,
+      googleFamily: displayName,
       category: 'sans',
       description: 'فونت اضافه شده از Google Fonts API',
       previewText:
@@ -184,22 +232,20 @@ export async function fetchAndLoadGoogleFont(
           : `${displayName}: The quick brown fox jumps`,
     };
 
-    // 6. Save in localStorage
     saveCustomFont(fontOption, detectedLang);
 
     return {
       success: true,
       font: fontOption,
     };
-  } catch (err: any) {
-    if (err?.name === 'AbortError') {
+  } catch (err: unknown) {
+    if (err instanceof Error && err.name === 'AbortError') {
       return {
         success: false,
         error: 'پاسخی از سرور گوگل دریافت نشد (زمان اتصال به پایان رسید). لطفاً سرعت اینترنت خود را بررسی کنید.',
       };
     }
 
-    // Network / CORS / Filtering error
     return {
       success: false,
       error: 'امکان اتصال به مخزن فونت‌های گوگل وجود ندارد. این مشکل معمولاً به دلیل محدودیت‌های اینترنتی یا نیاز به تغییر شبکه/فیلترشکن است. می‌توانید از فونت‌های آفلاین برنامه استفاده کنید.',
@@ -238,7 +284,6 @@ export function saveCustomFont(font: FontOption, language: 'fa' | 'en'): void {
     const current = getStoredCustomFonts();
     const list = language === 'fa' ? current.persian : current.english;
 
-    // Avoid duplicate
     const filtered = list.filter((f) => f.id !== font.id && f.name !== font.name);
     filtered.unshift(font);
 
@@ -252,4 +297,29 @@ export function saveCustomFont(font: FontOption, language: 'fa' | 'en'): void {
   } catch (e) {
     console.warn('Failed to save custom font to localStorage:', e);
   }
+}
+
+/**
+ * Remove a custom font from localStorage
+ */
+export function removeCustomFont(
+  fontId: string,
+  language: 'fa' | 'en'
+): { persian: FontOption[]; english: FontOption[] } {
+  const current = getStoredCustomFonts();
+  if (language === 'fa') {
+    current.persian = current.persian.filter((f) => f.id !== fontId);
+  } else {
+    current.english = current.english.filter((f) => f.id !== fontId);
+  }
+
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(current));
+    } catch (e) {
+      console.warn('Failed to remove custom font from localStorage:', e);
+    }
+  }
+
+  return current;
 }

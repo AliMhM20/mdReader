@@ -1,113 +1,225 @@
 import React from 'react';
-import { FileText, Minus, Square, X, RefreshCw, Feather } from 'lucide-react';
+import { FileText, X, Plus, FilePlus2, Columns, LayoutGrid, Square } from 'lucide-react';
+
+export type SplitLayout = 'single' | 'dual' | 'triple';
+
+export interface OpenFileItem {
+  id: string;
+  name: string;
+  isModified?: boolean;
+}
 
 interface TitleBarProps {
-  fileName: string;
-  isModified: boolean;
-  onReset: () => void;
-  onToggleMaximize?: () => void;
-  isMaximized?: boolean;
+  files: OpenFileItem[];
+  activeFileId: string | null;
+  onSelectFile: (id: string) => void;
+  onCloseFile: (id: string) => void;
+  onOpenFilePicker: () => void;
+  onNewBlankFile: () => void;
+  layout: SplitLayout;
+  onChangeLayout: (layout: SplitLayout) => void;
   theme: 'dark' | 'light';
 }
 
 export const TitleBar: React.FC<TitleBarProps> = ({
-  fileName,
-  isModified,
-  onReset,
-  onToggleMaximize,
-  isMaximized,
+  files,
+  activeFileId,
+  onSelectFile,
+  onCloseFile,
+  onOpenFilePicker,
+  onNewBlankFile,
+  layout,
+  onChangeLayout,
   theme,
 }) => {
   const isDark = theme === 'dark';
 
   return (
     <header
-      className={`no-print h-9 border-b flex items-center justify-between px-3 select-none z-30 shrink-0 text-xs transition-colors ${
+      className={`no-print h-10 border-b flex items-center justify-between px-3 select-none z-30 shrink-0 text-xs transition-colors ${
         isDark
-          ? 'bg-[#16181b] border-[#25282f] text-[#c7c5bc]'
-          : 'bg-[#eeece4] border-[#d8d5cb] text-[#3c3e44]'
+          ? 'bg-[#15171a] border-[#25282f] text-[#c7c5bc]'
+          : 'bg-[#ece9df] border-[#d8d5cb] text-[#3c3e44]'
       }`}
+      dir="rtl"
       data-testid="windows-titlebar"
     >
-      {/* Left: App Logo & Current File */}
-      <div className="flex items-center gap-2 overflow-hidden">
-        <div
-          className={`w-4 h-4 rounded flex items-center justify-center font-serif text-[11px] font-bold ${
-            isDark ? 'bg-[#c67d58] text-[#141619]' : 'bg-[#8f4b2d] text-white'
-          }`}
-          title="Markdown Classic"
-        >
-          ¶
-        </div>
-        <span
-          className={`font-semibold tracking-wide hidden sm:inline ${
-            isDark ? 'text-[#edece6]' : 'text-[#1e2022]'
-          }`}
-        >
-          Markdown Studio
-        </span>
-        <span className="opacity-40 hidden sm:inline">|</span>
-        <div className="flex items-center gap-1.5 truncate max-w-xs sm:max-w-md">
-          <FileText className={`w-3.5 h-3.5 shrink-0 ${isDark ? 'text-[#c67d58]' : 'text-[#8f4b2d]'}`} />
-          <span className="font-medium truncate" title={fileName}>
-            {fileName}
+      {/* Right / Start: App Brand, Scrollable Tabs, Fixed New/Open Buttons */}
+      <div className="flex items-center gap-2 flex-1 min-w-0 py-1">
+        {/* Brand Badge */}
+        <div className="flex items-center gap-2 pl-2 border-l border-current/15 shrink-0">
+          <div
+            className={`w-5 h-5 rounded-md flex items-center justify-center font-serif text-[11px] font-bold shadow-xs ${
+              isDark ? 'bg-[#c67d58] text-[#141619]' : 'bg-[#8f4b2d] text-white'
+            }`}
+            title="Markdown Studio"
+          >
+            ¶
+          </div>
+          <span
+            className={`font-semibold tracking-wide text-xs hidden md:inline ${
+              isDark ? 'text-[#edece6]' : 'text-[#1e2022]'
+            }`}
+          >
+            Markdown Studio
           </span>
-          {isModified && (
-            <span
-              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                isDark ? 'bg-[#c67d58]' : 'bg-[#8f4b2d]'
-              }`}
-              title="تغییرات ذخیره نشده"
-            />
-          )}
+        </div>
+
+        {/* Scrollable Open Files Tabs */}
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar min-w-0 flex-1">
+          {files.map((file) => {
+            const isActive = file.id === activeFileId;
+            return (
+              <div
+                key={file.id}
+                onClick={() => onSelectFile(file.id)}
+                className={`group flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs transition-all cursor-pointer shrink-0 max-w-[190px] border ${
+                  isActive
+                    ? isDark
+                      ? 'bg-[#22262d] text-white border-[#3b4350] shadow-sm font-medium'
+                      : 'bg-white text-[#1a1a1a] border-[#d0ccc0] shadow-sm font-medium'
+                    : isDark
+                    ? 'bg-[#1a1c20] hover:bg-[#20242b] text-[#9a9990] hover:text-[#edece6] border-transparent'
+                    : 'bg-[#dfdcce]/60 hover:bg-[#d5d1c2] text-[#615f57] hover:text-[#1e2022] border-transparent'
+                }`}
+                title={file.name}
+              >
+                <FileText
+                  className={`w-3.5 h-3.5 shrink-0 transition-colors ${
+                    isActive
+                      ? isDark
+                        ? 'text-[#c67d58]'
+                        : 'text-[#8f4b2d]'
+                      : 'opacity-60 group-hover:opacity-100'
+                  }`}
+                />
+
+                <span className="truncate text-[11.5px] max-w-[115px]" dir="ltr">
+                  {file.name}
+                </span>
+
+                {file.isModified && (
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      isDark ? 'bg-[#c67d58]' : 'bg-[#8f4b2d]'
+                    }`}
+                    title="تغییرات ذخیره نشده"
+                  />
+                )}
+
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onCloseFile(file.id);
+                  }}
+                  className={`w-4 h-4 rounded flex items-center justify-center transition-colors shrink-0 ${
+                    isDark
+                      ? 'hover:bg-[#b93838] hover:text-white text-[#8e8d85]'
+                      : 'hover:bg-[#b93838] hover:text-white text-[#716e64]'
+                  }`}
+                  title="بستن این فایل"
+                  aria-label={`بستن ${file.name}`}
+                >
+                  <X className="w-2.5 h-2.5" />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Fixed Quick Tab Actions (never clipped when tabs overflow) */}
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={onNewBlankFile}
+            className={`flex items-center gap-1 px-2 py-1 rounded-md transition-all shrink-0 text-[11px] border ${
+              isDark
+                ? 'border-[#2d333e] text-[#c7c5bc] hover:text-white hover:bg-[#20242a]'
+                : 'border-[#cfcbbe] text-[#4e4c45] hover:text-[#1e2022] hover:bg-[#dfdbcd]'
+            }`}
+            title="ایجاد سند خالی جدید (Ctrl+Alt+N)"
+            aria-label="ایجاد سند خالی جدید"
+          >
+            <FilePlus2 className="w-3 h-3" />
+            <span className="hidden lg:inline">جدید</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenFilePicker}
+            className={`flex items-center gap-1 px-2 py-1 rounded-md transition-all shrink-0 text-[11px] border border-dashed ${
+              isDark
+                ? 'border-[#2d333e] text-[#8e8d85] hover:text-[#edece6] hover:bg-[#20242a] hover:border-[#3e4655]'
+                : 'border-[#cfcbbe] text-[#68665e] hover:text-[#1e2022] hover:bg-[#dfdbcd] hover:border-[#b8b3a4]'
+            }`}
+            title="باز کردن فایل از سیستم (Ctrl+O)"
+            aria-label="افزودن فایل"
+          >
+            <Plus className="w-3 h-3" />
+            <span className="hidden sm:inline">افزودن</span>
+          </button>
         </div>
       </div>
 
-      {/* Center: Classic Minimal Badge */}
-      <div className="hidden md:flex items-center gap-1.5 text-[10px] tracking-wider uppercase opacity-60 font-mono">
-        <Feather className="w-3 h-3" />
-        <span>Classical & Minimalist Edition</span>
-      </div>
+      {/* Left / End: Side-by-Side Layout Controls (Single, Dual, Triple) */}
+      <div className="flex items-center gap-1.5 shrink-0 mr-2">
+        <span className="text-[10.5px] opacity-60 hidden lg:inline ml-1 font-medium">
+          نمایش همزمان:
+        </span>
+        <div
+          className={`flex items-center rounded-md border p-0.5 ${
+            isDark ? 'bg-[#121417] border-[#292e37]' : 'bg-[#e0ddd2] border-[#cdc8ba]'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => onChangeLayout('single')}
+            className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] transition-all ${
+              layout === 'single'
+                ? isDark
+                  ? 'bg-[#252b34] text-white shadow-xs font-semibold'
+                  : 'bg-white text-[#1a1a1a] shadow-xs font-semibold'
+                : 'opacity-65 hover:opacity-100'
+            }`}
+            title="نمای تکی (یک سند)"
+          >
+            <Square className="w-3 h-3" />
+            <span className="hidden xl:inline">تکی</span>
+          </button>
 
-      {/* Right: Windows Window Controls */}
-      <div className="flex items-center -mr-2">
-        <button
-          onClick={onReset}
-          className={`h-9 w-8 flex items-center justify-center transition-colors ${
-            isDark ? 'text-[#8e8d85] hover:text-[#edece6] hover:bg-[#202328]' : 'text-[#6e6c64] hover:text-[#1e2022] hover:bg-[#e2dfd5]'
-          }`}
-          title="سند جدید"
-          aria-label="سند جدید"
-        >
-          <RefreshCw className="w-3 h-3" />
-        </button>
-        <button
-          className={`h-9 w-8 flex items-center justify-center transition-colors ${
-            isDark ? 'text-[#8e8d85] hover:text-[#edece6] hover:bg-[#202328]' : 'text-[#6e6c64] hover:text-[#1e2022] hover:bg-[#e2dfd5]'
-          }`}
-          title="کمینه کردن"
-          aria-label="کمینه کردن"
-        >
-          <Minus className="w-3 h-3" />
-        </button>
-        <button
-          onClick={onToggleMaximize}
-          className={`h-9 w-8 flex items-center justify-center transition-colors ${
-            isDark ? 'text-[#8e8d85] hover:text-[#edece6] hover:bg-[#202328]' : 'text-[#6e6c64] hover:text-[#1e2022] hover:bg-[#e2dfd5]'
-          }`}
-          title={isMaximized ? "خروج از تمام‌صفحه" : "بزرگ‌نمایی"}
-          aria-label={isMaximized ? "خروج از تمام‌صفحه" : "بزرگ‌نمایی"}
-        >
-          <Square className="w-2.5 h-2.5" />
-        </button>
-        <button
-          onClick={onReset}
-          className="h-9 w-9 flex items-center justify-center text-[#8e8d85] hover:text-white hover:bg-[#b93838] transition-colors"
-          title="بستن"
-          aria-label="بستن"
-        >
-          <X className="w-3 h-3" />
-        </button>
+          <button
+            type="button"
+            onClick={() => onChangeLayout('dual')}
+            className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] transition-all ${
+              layout === 'dual'
+                ? isDark
+                  ? 'bg-[#252b34] text-white shadow-xs font-semibold'
+                  : 'bg-white text-[#1a1a1a] shadow-xs font-semibold'
+                : 'opacity-65 hover:opacity-100'
+            }`}
+            title="نمای دوتایی (۲ سند در کنار هم)"
+          >
+            <Columns className="w-3 h-3" />
+            <span className="hidden sm:inline">۲ تایی</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onChangeLayout('triple')}
+            className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] transition-all ${
+              layout === 'triple'
+                ? isDark
+                  ? 'bg-[#252b34] text-white shadow-xs font-semibold'
+                  : 'bg-white text-[#1a1a1a] shadow-xs font-semibold'
+                : 'opacity-65 hover:opacity-100'
+            }`}
+            title="نمای سه‌تایی (۳ سند در کنار هم)"
+          >
+            <LayoutGrid className="w-3 h-3" />
+            <span className="hidden sm:inline">۳ تایی</span>
+          </button>
+        </div>
       </div>
     </header>
   );

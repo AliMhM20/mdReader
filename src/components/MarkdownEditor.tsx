@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   Heading1,
   Heading2,
@@ -11,6 +11,11 @@ import {
   Code,
   Table,
   Link2,
+  Search,
+  ChevronUp,
+  ChevronDown,
+  X,
+  Replace,
 } from 'lucide-react';
 import { FontOption } from '../data/fonts';
 
@@ -21,6 +26,13 @@ interface MarkdownEditorProps {
   theme: 'dark' | 'light';
   selectedPersianFont: FontOption;
   selectedEnglishFont: FontOption;
+  syncScrollRatio?: number | null;
+  onScrollRatioChange?: (ratio: number) => void;
+}
+
+interface InsertOptions {
+  block?: boolean;
+  isLink?: boolean;
 }
 
 export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
@@ -30,31 +42,232 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   theme,
   selectedPersianFont,
   selectedEnglishFont,
+  syncScrollRatio,
+  onScrollRatioChange,
 }) => {
-  const textareaRef = React.useRef<HTMLTextAreaElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const isApplyingSyncScrollRef = useRef(false);
+
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [replaceQuery, setReplaceQuery] = useState('');
+  const [activeMatchIndex, setActiveMatchIndex] = useState(0);
+
   const isDark = theme === 'dark';
 
-  const insertSyntax = (before: string, after: string = '', defaultText: string = '') => {
+  // Apply incoming scroll sync from Preview
+  useEffect(() => {
+    if (syncScrollRatio === null || syncScrollRatio === undefined) return;
+    const el = textareaRef.current;
+    if (!el) return;
+    const maxScroll = el.scrollHeight - el.clientHeight;
+    if (maxScroll <= 0) return;
+
+    isApplyingSyncScrollRef.current = true;
+    el.scrollTop = syncScrollRatio * maxScroll;
+    requestAnimationFrame(() => {
+      isApplyingSyncScrollRef.current = false;
+    });
+  }, [syncScrollRatio]);
+
+  // Compute search matches
+  const matches = React.useMemo(() => {
+    if (!searchQuery) return [] as number[];
+    const indices: number[] = [];
+    const lowerValue = value.toLowerCase();
+    const lowerQuery = searchQuery.toLowerCase();
+    let idx = lowerValue.indexOf(lowerQuery);
+    while (idx !== -1) {
+      indices.push(idx);
+      idx = lowerValue.indexOf(lowerQuery, idx + Math.max(1, lowerQuery.length));
+    }
+    return indices;
+  }, [value, searchQuery]);
+
+  useEffect(() => {
+    if (activeMatchIndex >= matches.length) {
+      setActiveMatchIndex(0);
+    }
+  }, [matches.length, activeMatchIndex]);
+
+  const applyEditPreservingUndo = (
+    start: number,
+    end: number,
+    replacement: string,
+    selectStart: number,
+    selectEnd: number
+  ) => {
+    const textarea = textareaRef.current;
+    if (!textarea) return;
+
+    textarea.focus();
+    textarea.setSelectionRange(start, end);
+
+    let appliedViaExecCommand = false;
+    try {
+      const beforeVal = textarea.value;
+      if (typeof document.execCommand === 'function') {
+        const result = document.execCommand('insertText', false, replacement);
+        appliedViaExecCommand = result && textarea.value !== beforeVal;
+      }
+    } catch {
+      appliedViaExecCommand = false;
+    }
+
+    if (!appliedViaExecCommand) {
+      const newValue =
+        textarea.value.substring(0, start) + replacement + textarea.value.substring(end);
+      onChange(newValue);
+    }
+
+    setTimeout(() => {
+      textarea.focus();
+      textarea.setSelectionRange(selectStart, selectEnd);
+    }, 0);
+  };
+
+  const insertSyntax = (
+    before: string,
+    after: string = '',
+    defaultText: string = '',
+    options: InsertOptions = {}
+  ) => {
     const textarea = textareaRef.current;
     if (!textarea) return;
 
     const start = textarea.selectionStart;
     const end = textarea.selectionEnd;
-    const selected = textarea.value.substring(start, end) || defaultText;
+    const rawSelected = textarea.value.substring(start, end);
 
-    const replacement = `${before}${selected}${after}`;
-    const newValue =
-      textarea.value.substring(0, start) + replacement + textarea.value.substring(end);
+    let prefix = before;
+    if (options.block && start > 0 && textarea.value[start - 1] !== '\n') {
+      prefix = `\n${before}`;
+    }
 
-    onChange(newValue);
+    if (options.isLink) {
+      const linkText = rawSelected || 'عنوان لینک';
+      const defaultUrl = 'https://example.com';
+      const replacement = `[${linkText}](${defaultUrl})`;
+      if (rawSelected) {
+        const urlStart = start + linkText.length + 3;
+        applyEditPreservingUndo(start, end, replacement, urlStart, urlStart + defaultUrl.length);
+      } else {
+        applyEditPreservingUndo(
+          start,
+          end,
+          replacement,
+          start + 1,
+          start + 1 + linkText.length
+        );
+      }
+      return;
+    }
 
-    setTimeout(() => {
-      textarea.focus();
-      textarea.setSelectionRange(
-        start + before.length,
-        start + before.length + selected.length
+    const inner = rawSelected || defaultText;
+    const replacement = `${prefix}${inner}${after}`;
+
+    if (rawSelected) {
+      // Keep selection after replacement only if user originally selected text
+      applyEditPreservingUndo(
+        start,
+        end,
+        replacement,
+        start + prefix.length,
+        start + prefix.length + inner.length
       );
-    }, 0);
+    } else if (options.block || !defaultText) {
+      // Place cursor at the end of newly inserted block so consecutive clicks never corrupt syntax
+      const cursorEnd = start + replacement.length;
+      applyEditPreservingUndo(start, end, replacement, cursorEnd, cursorEnd);
+    } else {
+      applyEditPreservingUndo(
+        start,
+        end,
+        replacement,
+        start + prefix.length,
+        start + prefix.length + inner.length
+      );
+    }
+  };
+
+  const handleTextareaKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // Ctrl+F -> open local search bar
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      setIsSearchOpen(true);
+      setTimeout(() => searchInputRef.current?.focus(), 0);
+      return;
+    }
+
+    if (e.key === 'Escape' && isSearchOpen) {
+      e.preventDefault();
+      setIsSearchOpen(false);
+      textareaRef.current?.focus();
+      return;
+    }
+
+    // Tab / Shift+Tab indentation
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      const textarea = textareaRef.current;
+      if (!textarea) return;
+
+      const start = textarea.selectionStart;
+      const end = textarea.selectionEnd;
+
+      if (start === end && !e.shiftKey) {
+        applyEditPreservingUndo(start, end, '  ', start + 2, start + 2);
+        return;
+      }
+
+      const lineStart = value.lastIndexOf('\n', start - 1) + 1;
+      const lineEndRaw = value.indexOf('\n', end);
+      const lineEnd = lineEndRaw === -1 ? value.length : lineEndRaw;
+      const selectedBlock = value.slice(lineStart, lineEnd);
+      const lines = selectedBlock.split('\n');
+
+      const transformed = e.shiftKey
+        ? lines.map((line) => line.replace(/^ {1,2}|\t/, '')).join('\n')
+        : lines.map((line) => `  ${line}`).join('\n');
+
+      applyEditPreservingUndo(
+        lineStart,
+        lineEnd,
+        transformed,
+        lineStart,
+        lineStart + transformed.length
+      );
+    }
+  };
+
+  const focusMatch = (index: number) => {
+    if (matches.length === 0 || !textareaRef.current) return;
+    const wrappedIndex = ((index % matches.length) + matches.length) % matches.length;
+    setActiveMatchIndex(wrappedIndex);
+    const matchStart = matches[wrappedIndex];
+    const el = textareaRef.current;
+    el.focus();
+    el.setSelectionRange(matchStart, matchStart + searchQuery.length);
+  };
+
+  const handleReplaceCurrent = () => {
+    if (matches.length === 0 || !searchQuery) return;
+    const matchStart = matches[activeMatchIndex] ?? matches[0];
+    applyEditPreservingUndo(
+      matchStart,
+      matchStart + searchQuery.length,
+      replaceQuery,
+      matchStart,
+      matchStart + replaceQuery.length
+    );
+  };
+
+  const handleReplaceAll = () => {
+    if (!searchQuery || matches.length === 0) return;
+    const escaped = searchQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const updated = value.replace(new RegExp(escaped, 'gi'), replaceQuery);
+    applyEditPreservingUndo(0, value.length, updated, 0, 0);
   };
 
   const activeFont = isRtl
@@ -63,7 +276,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
 
   return (
     <div
-      className={`flex flex-col h-full border-r transition-colors ${
+      className={`flex flex-col h-full border-e transition-colors ${
         isDark
           ? 'bg-[#15171a] border-[#25282f] text-[#edece6]'
           : 'bg-[#faf9f5] border-[#dedacf] text-[#1e2022]'
@@ -71,130 +284,290 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
     >
       {/* Editor mini-toolbar */}
       <div
-        className={`h-9 px-3 border-b flex items-center gap-1 overflow-x-auto shrink-0 select-none ${
+        className={`px-2.5 py-1.5 border-b flex flex-wrap items-center justify-between gap-1 shrink-0 select-none ${
           isDark ? 'bg-[#181a1d] border-[#25282f]' : 'bg-[#f4f2ea] border-[#dedacf]'
         }`}
       >
+        <div className="flex flex-wrap items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => insertSyntax('# ', '', 'تیتر اصلی', { block: true })}
+            className={`p-1 rounded opacity-70 hover:opacity-100 ${
+              isDark ? 'hover:bg-[#252a30]' : 'hover:bg-[#e6e2d6]'
+            }`}
+            title="افزودن تیتر ۱"
+            aria-label="افزودن تیتر ۱"
+          >
+            <Heading1 className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => insertSyntax('## ', '', 'زیرتیتر', { block: true })}
+            className={`p-1 rounded opacity-70 hover:opacity-100 ${
+              isDark ? 'hover:bg-[#252a30]' : 'hover:bg-[#e6e2d6]'
+            }`}
+            title="افزودن تیتر ۲"
+            aria-label="افزودن تیتر ۲"
+          >
+            <Heading2 className="w-3.5 h-3.5" />
+          </button>
+          <div className={`w-[1px] h-4 mx-1 ${isDark ? 'bg-[#292e37]' : 'bg-[#d8d4c8]'}`} />
+          <button
+            type="button"
+            onClick={() => insertSyntax('**', '**', 'متن پررنگ')}
+            className={`p-1 rounded opacity-70 hover:opacity-100 ${
+              isDark ? 'hover:bg-[#252a30]' : 'hover:bg-[#e6e2d6]'
+            }`}
+            title="متن پررنگ (Bold)"
+            aria-label="متن پررنگ"
+          >
+            <Bold className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => insertSyntax('*', '*', 'متن مورب')}
+            className={`p-1 rounded opacity-70 hover:opacity-100 ${
+              isDark ? 'hover:bg-[#252a30]' : 'hover:bg-[#e6e2d6]'
+            }`}
+            title="متن مورب (Italic)"
+            aria-label="متن مورب"
+          >
+            <Italic className="w-3.5 h-3.5" />
+          </button>
+          <div className={`w-[1px] h-4 mx-1 ${isDark ? 'bg-[#292e37]' : 'bg-[#d8d4c8]'}`} />
+          <button
+            type="button"
+            onClick={() => insertSyntax('- ', '', 'مورد', { block: true })}
+            className={`p-1 rounded opacity-70 hover:opacity-100 ${
+              isDark ? 'hover:bg-[#252a30]' : 'hover:bg-[#e6e2d6]'
+            }`}
+            title="فهرست نشانه‌دار"
+            aria-label="فهرست نشانه‌دار"
+          >
+            <List className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => insertSyntax('1. ', '', 'مورد اول', { block: true })}
+            className={`p-1 rounded opacity-70 hover:opacity-100 ${
+              isDark ? 'hover:bg-[#252a30]' : 'hover:bg-[#e6e2d6]'
+            }`}
+            title="فهرست شماره‌دار"
+            aria-label="فهرست شماره‌دار"
+          >
+            <ListOrdered className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => insertSyntax('- [ ] ', '', 'وظیفه جدید', { block: true })}
+            className={`p-1 rounded opacity-70 hover:opacity-100 ${
+              isDark ? 'hover:bg-[#252a30]' : 'hover:bg-[#e6e2d6]'
+            }`}
+            title="چک‌لیست وظایف"
+            aria-label="چک‌لیست وظایف"
+          >
+            <CheckSquare className="w-3.5 h-3.5" />
+          </button>
+          <div className={`w-[1px] h-4 mx-1 ${isDark ? 'bg-[#292e37]' : 'bg-[#d8d4c8]'}`} />
+          <button
+            type="button"
+            onClick={() => insertSyntax('> ', '', 'متن نقل قول', { block: true })}
+            className={`p-1 rounded opacity-70 hover:opacity-100 ${
+              isDark ? 'hover:bg-[#252a30]' : 'hover:bg-[#e6e2d6]'
+            }`}
+            title="نقل‌قول"
+            aria-label="نقل‌قول"
+          >
+            <Quote className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              insertSyntax('```javascript\n', '\n```', '// کد خود را بنویسید', { block: true })
+            }
+            className={`p-1 rounded opacity-70 hover:opacity-100 ${
+              isDark ? 'hover:bg-[#252a30]' : 'hover:bg-[#e6e2d6]'
+            }`}
+            title="بلاک کد"
+            aria-label="بلاک کد"
+          >
+            <Code className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              insertSyntax(
+                '| ستون ۱ | ستون ۲ |\n| --- | --- |\n| سطر ۱ | مقدار ۱ |\n',
+                '',
+                '',
+                { block: true }
+              )
+            }
+            className={`p-1 rounded opacity-70 hover:opacity-100 ${
+              isDark ? 'hover:bg-[#252a30]' : 'hover:bg-[#e6e2d6]'
+            }`}
+            title="جدول"
+            aria-label="جدول"
+          >
+            <Table className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => insertSyntax('', '', '', { isLink: true })}
+            className={`p-1 rounded opacity-70 hover:opacity-100 ${
+              isDark ? 'hover:bg-[#252a30]' : 'hover:bg-[#e6e2d6]'
+            }`}
+            title="پیوند"
+            aria-label="پیوند"
+          >
+            <Link2 className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        {/* Search & Replace Toggle */}
         <button
-          onClick={() => insertSyntax('# ', '', 'تیتر اصلی')}
-          className={`p-1 rounded opacity-70 hover:opacity-100 ${
-            isDark ? 'hover:bg-[#252a30]' : 'hover:bg-[#e6e2d6]'
+          type="button"
+          onClick={() => {
+            setIsSearchOpen((prev) => !prev);
+            setTimeout(() => searchInputRef.current?.focus(), 0);
+          }}
+          className={`p-1 rounded transition-colors flex items-center gap-1 text-[11px] ${
+            isSearchOpen
+              ? isDark
+                ? 'bg-[#252a32] text-[#c67d58]'
+                : 'bg-[#e3dfd2] text-[#8f4b2d]'
+              : isDark
+              ? 'opacity-70 hover:opacity-100 hover:bg-[#252a30]'
+              : 'opacity-70 hover:opacity-100 hover:bg-[#e6e2d6]'
           }`}
-          title="افزودن تیتر ۱"
+          title="جستجو و جایگزینی (Ctrl+F)"
+          aria-label="جستجو و جایگزینی"
         >
-          <Heading1 className="w-3.5 h-3.5" />
-        </button>
-        <button
-          onClick={() => insertSyntax('## ', '', 'زیرتیتر')}
-          className={`p-1 rounded opacity-70 hover:opacity-100 ${
-            isDark ? 'hover:bg-[#252a30]' : 'hover:bg-[#e6e2d6]'
-          }`}
-          title="افزودن تیتر ۲"
-        >
-          <Heading2 className="w-3.5 h-3.5" />
-        </button>
-        <div
-          className={`w-[1px] h-4 mx-1 ${isDark ? 'bg-[#292e37]' : 'bg-[#d8d4c8]'}`}
-        />
-        <button
-          onClick={() => insertSyntax('**', '**', 'متن پررنگ')}
-          className={`p-1 rounded opacity-70 hover:opacity-100 ${
-            isDark ? 'hover:bg-[#252a30]' : 'hover:bg-[#e6e2d6]'
-          }`}
-          title="متن پررنگ (Bold)"
-        >
-          <Bold className="w-3.5 h-3.5" />
-        </button>
-        <button
-          onClick={() => insertSyntax('*', '*', 'متن مورب')}
-          className={`p-1 rounded opacity-70 hover:opacity-100 ${
-            isDark ? 'hover:bg-[#252a30]' : 'hover:bg-[#e6e2d6]'
-          }`}
-          title="متن مورب (Italic)"
-        >
-          <Italic className="w-3.5 h-3.5" />
-        </button>
-        <div
-          className={`w-[1px] h-4 mx-1 ${isDark ? 'bg-[#292e37]' : 'bg-[#d8d4c8]'}`}
-        />
-        <button
-          onClick={() => insertSyntax('- ', '', 'مورد')}
-          className={`p-1 rounded opacity-70 hover:opacity-100 ${
-            isDark ? 'hover:bg-[#252a30]' : 'hover:bg-[#e6e2d6]'
-          }`}
-          title="فهرست نشانه‌دار"
-        >
-          <List className="w-3.5 h-3.5" />
-        </button>
-        <button
-          onClick={() => insertSyntax('1. ', '', 'مورد اول')}
-          className={`p-1 rounded opacity-70 hover:opacity-100 ${
-            isDark ? 'hover:bg-[#252a30]' : 'hover:bg-[#e6e2d6]'
-          }`}
-          title="فهرست شماره‌دار"
-        >
-          <ListOrdered className="w-3.5 h-3.5" />
-        </button>
-        <button
-          onClick={() => insertSyntax('- [ ] ', '', 'وظیفه جدید')}
-          className={`p-1 rounded opacity-70 hover:opacity-100 ${
-            isDark ? 'hover:bg-[#252a30]' : 'hover:bg-[#e6e2d6]'
-          }`}
-          title="چک‌لیست وظایف"
-        >
-          <CheckSquare className="w-3.5 h-3.5" />
-        </button>
-        <div
-          className={`w-[1px] h-4 mx-1 ${isDark ? 'bg-[#292e37]' : 'bg-[#d8d4c8]'}`}
-        />
-        <button
-          onClick={() => insertSyntax('> ', '', 'متن نقل قول')}
-          className={`p-1 rounded opacity-70 hover:opacity-100 ${
-            isDark ? 'hover:bg-[#252a30]' : 'hover:bg-[#e6e2d6]'
-          }`}
-          title="نقل‌قول"
-        >
-          <Quote className="w-3.5 h-3.5" />
-        </button>
-        <button
-          onClick={() => insertSyntax('```javascript\n', '\n```', '// کد خود را بنویسید')}
-          className={`p-1 rounded opacity-70 hover:opacity-100 ${
-            isDark ? 'hover:bg-[#252a30]' : 'hover:bg-[#e6e2d6]'
-          }`}
-          title="بلاک کد"
-        >
-          <Code className="w-3.5 h-3.5" />
-        </button>
-        <button
-          onClick={() =>
-            insertSyntax(
-              '| ستون ۱ | ستون ۲ |\n| --- | --- |\n| سطر ۱ | مقدار ۱ |\n',
-              ''
-            )
-          }
-          className={`p-1 rounded opacity-70 hover:opacity-100 ${
-            isDark ? 'hover:bg-[#252a30]' : 'hover:bg-[#e6e2d6]'
-          }`}
-          title="جدول"
-        >
-          <Table className="w-3.5 h-3.5" />
-        </button>
-        <button
-          onClick={() => insertSyntax('[عنوان لینک](', ')', 'https://example.com')}
-          className={`p-1 rounded opacity-70 hover:opacity-100 ${
-            isDark ? 'hover:bg-[#252a30]' : 'hover:bg-[#e6e2d6]'
-          }`}
-          title="پیوند"
-        >
-          <Link2 className="w-3.5 h-3.5" />
+          <Search className="w-3.5 h-3.5" />
         </button>
       </div>
+
+      {/* Find & Replace Bar */}
+      {isSearchOpen && (
+        <div
+          className={`px-3 py-2 border-b flex flex-wrap items-center gap-2 text-xs ${
+            isDark ? 'bg-[#1a1d22] border-[#25282f]' : 'bg-[#f0eee6] border-[#dedacf]'
+          }`}
+          dir="rtl"
+        >
+          <div className="flex items-center gap-1 flex-1 min-w-[140px]">
+            <input
+              ref={searchInputRef}
+              type="text"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setActiveMatchIndex(0);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  focusMatch(e.shiftKey ? activeMatchIndex - 1 : activeMatchIndex + 1);
+                } else if (e.key === 'Escape') {
+                  setIsSearchOpen(false);
+                  textareaRef.current?.focus();
+                }
+              }}
+              placeholder="جستجو..."
+              className={`w-full px-2 py-1 rounded text-xs border outline-none ${
+                isDark
+                  ? 'bg-[#141619] border-[#2e333d] text-white focus:border-[#c67d58]'
+                  : 'bg-white border-[#d2cebf] text-black focus:border-[#8f4b2d]'
+              }`}
+            />
+            <span className="text-[10px] opacity-70 whitespace-nowrap font-mono px-1">
+              {matches.length > 0 ? `${activeMatchIndex + 1}/${matches.length}` : '0/0'}
+            </span>
+            <button
+              type="button"
+              onClick={() => focusMatch(activeMatchIndex - 1)}
+              disabled={matches.length === 0}
+              className="p-1 rounded opacity-75 hover:opacity-100 disabled:opacity-30"
+              title="نتیجه قبلی"
+            >
+              <ChevronUp className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => focusMatch(activeMatchIndex + 1)}
+              disabled={matches.length === 0}
+              className="p-1 rounded opacity-75 hover:opacity-100 disabled:opacity-30"
+              title="نتیجه بعدی"
+            >
+              <ChevronDown className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1 flex-1 min-w-[160px]">
+            <input
+              type="text"
+              value={replaceQuery}
+              onChange={(e) => setReplaceQuery(e.target.value)}
+              placeholder="جایگزین با..."
+              className={`w-full px-2 py-1 rounded text-xs border outline-none ${
+                isDark
+                  ? 'bg-[#141619] border-[#2e333d] text-white focus:border-[#c67d58]'
+                  : 'bg-white border-[#d2cebf] text-black focus:border-[#8f4b2d]'
+              }`}
+            />
+            <button
+              type="button"
+              onClick={handleReplaceCurrent}
+              disabled={matches.length === 0}
+              className={`px-2 py-1 rounded text-[11px] border whitespace-nowrap disabled:opacity-40 ${
+                isDark
+                  ? 'bg-[#22262d] hover:bg-[#2b303a] border-[#313740]'
+                  : 'bg-[#e6e3d8] hover:bg-[#dad5c7] border-[#ccc7b8]'
+              }`}
+              title="جایگزینی مورد فعلی"
+            >
+              جایگزین
+            </button>
+            <button
+              type="button"
+              onClick={handleReplaceAll}
+              disabled={matches.length === 0}
+              className={`px-2 py-1 rounded text-[11px] border flex items-center gap-1 whitespace-nowrap disabled:opacity-40 ${
+                isDark
+                  ? 'bg-[#22262d] hover:bg-[#2b303a] border-[#313740]'
+                  : 'bg-[#e6e3d8] hover:bg-[#dad5c7] border-[#ccc7b8]'
+              }`}
+              title="جایگزینی همه"
+            >
+              <Replace className="w-3 h-3" />
+              <span>همه</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsSearchOpen(false)}
+              className="p-1 rounded opacity-60 hover:opacity-100"
+              title="بستن جستجو"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Main Textarea */}
       <textarea
         ref={textareaRef}
         value={value}
         onChange={(e) => onChange(e.target.value)}
+        onKeyDown={handleTextareaKeyDown}
+        onScroll={() => {
+          if (isApplyingSyncScrollRef.current || !onScrollRatioChange || !textareaRef.current) return;
+          const el = textareaRef.current;
+          const maxScroll = el.scrollHeight - el.clientHeight;
+          if (maxScroll > 0) {
+            onScrollRatioChange(el.scrollTop / maxScroll);
+          }
+        }}
         placeholder="متن مارک‌داون را اینجا تایپ کنید یا فایلی را به درون پنجره بیندازید..."
         className={`flex-1 w-full p-6 text-xs sm:text-sm leading-relaxed resize-none focus:outline-none transition-colors ${
           isDark

@@ -43,21 +43,3 @@ jobs:
           publish_dir: ./dist
           publish_branch: gh-pages
           force_orphan: true
-
-      - name: Setup Pages for GitHub Actions
-        id: pages
-        uses: actions/configure-pages@v5
-        continue-on-error: true
-
-      - name: Upload artifact for GitHub Actions Pages
-        if: steps.pages.outcome == 'success'
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: './dist'
-        continue-on-error: true
-
-      - name: Deploy to GitHub Pages (GitHub Actions mode)
-        if: steps.pages.outcome == 'success'
-        id: deployment
-        uses: actions/deploy-pages@v4
-        continue-on-error: true

@@ -7,7 +7,6 @@ import {
   Search,
   Loader2,
   AlertCircle,
-  WifiOff,
   Sparkles,
   Plus,
   Trash2,
@@ -16,8 +15,10 @@ import { PERSIAN_FONTS, ENGLISH_FONTS, FontOption } from '../data/fonts';
 import {
   fetchAndLoadGoogleFont,
   getStoredCustomFonts,
+  removeCustomFont,
   injectFontStylesheet,
   buildGoogleFontUrl,
+  extractGoogleFontQueryName,
 } from '../utils/googleFonts';
 
 interface FontSelectorProps {
@@ -39,28 +40,27 @@ export const FontSelector: React.FC<FontSelectorProps> = ({
   const [activeTab, setActiveTab] = useState<'persian' | 'english' | 'google'>('persian');
   const dropdownRef = useRef<HTMLDivElement>(null);
 
-  // Custom fonts loaded from localStorage
   const [customPersianFonts, setCustomPersianFonts] = useState<FontOption[]>([]);
   const [customEnglishFonts, setCustomEnglishFonts] = useState<FontOption[]>([]);
 
-  // Google Font search state
   const [inputFontName, setInputFontName] = useState('');
   const [fontLanguage, setFontLanguage] = useState<'fa' | 'en'>('en');
   const [isLoadingGoogle, setIsLoadingGoogle] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
-  // Load custom fonts from localStorage on mount and inject stylesheets
+  // Load custom fonts from localStorage on mount and inject valid stylesheets
   useEffect(() => {
     const stored = getStoredCustomFonts();
     setCustomPersianFonts(stored.persian);
     setCustomEnglishFonts(stored.english);
 
-    // Re-inject their stylesheets into DOM
     [...stored.persian, ...stored.english].forEach((f) => {
-      const cleanName = f.family.replace(/['",]/g, '').split(' ')[0];
-      const url = buildGoogleFontUrl(cleanName);
-      injectFontStylesheet(url, `gfont-${f.id}`);
+      const queryName = extractGoogleFontQueryName(f);
+      if (queryName) {
+        const url = buildGoogleFontUrl(queryName, 'minimal');
+        injectFontStylesheet(url, `gfont-${f.id}`);
+      }
     });
   }, []);
 
@@ -70,14 +70,25 @@ export const FontSelector: React.FC<FontSelectorProps> = ({
         setIsOpen(false);
       }
     };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && isOpen) {
+        setIsOpen(false);
+      }
+    };
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen]);
 
   const isDark = theme === 'dark';
 
-  const handleFetchGoogleFont = async (nameToFetch?: string) => {
-    const targetName = nameToFetch || inputFontName;
+  const handleFetchGoogleFont = async (nameToFetch?: string, explicitLang?: 'fa' | 'en') => {
+    const targetName = nameToFetch ?? inputFontName;
+    const targetLang = explicitLang ?? fontLanguage;
+
     if (!targetName.trim()) {
       setErrorMessage('لطفاً نام فونت را به انگلیسی بنویسید (مثال: Montserrat یا Amiri).');
       return;
@@ -87,7 +98,7 @@ export const FontSelector: React.FC<FontSelectorProps> = ({
     setSuccessMessage(null);
     setIsLoadingGoogle(true);
 
-    const result = await fetchAndLoadGoogleFont(targetName, fontLanguage);
+    const result = await fetchAndLoadGoogleFont(targetName, targetLang);
     setIsLoadingGoogle(false);
 
     if (!result.success) {
@@ -96,12 +107,17 @@ export const FontSelector: React.FC<FontSelectorProps> = ({
       setSuccessMessage(`فونت «${result.font.name}» با موفقیت دریافت و فعال شد!`);
       setInputFontName('');
 
-      // Update state and active selection
-      if (fontLanguage === 'fa') {
-        setCustomPersianFonts((prev) => [result.font!, ...prev.filter((f) => f.id !== result.font!.id)]);
+      if (targetLang === 'fa') {
+        setCustomPersianFonts((prev) => [
+          result.font!,
+          ...prev.filter((f) => f.id !== result.font!.id),
+        ]);
         onSelectPersianFont(result.font);
       } else {
-        setCustomEnglishFonts((prev) => [result.font!, ...prev.filter((f) => f.id !== result.font!.id)]);
+        setCustomEnglishFonts((prev) => [
+          result.font!,
+          ...prev.filter((f) => f.id !== result.font!.id),
+        ]);
         onSelectEnglishFont(result.font);
       }
     }
@@ -110,9 +126,31 @@ export const FontSelector: React.FC<FontSelectorProps> = ({
   const handleQuickAdd = (fontName: string, lang: 'fa' | 'en') => {
     setFontLanguage(lang);
     setInputFontName(fontName);
-    handleFetchGoogleFont(fontName);
+    void handleFetchGoogleFont(fontName, lang);
   };
 
+  const handleDeleteCustomFont = (
+    e: React.MouseEvent,
+    fontId: string,
+    lang: 'fa' | 'en'
+  ) => {
+    e.stopPropagation();
+    const updated = removeCustomFont(fontId, lang);
+    setCustomPersianFonts(updated.persian);
+    setCustomEnglishFonts(updated.english);
+
+    if (lang === 'fa' && selectedPersianFont.id === fontId) {
+      onSelectPersianFont(PERSIAN_FONTS.find((f) => f.id === 'sahel') || PERSIAN_FONTS[0]);
+    } else if (lang === 'en' && selectedEnglishFont.id === fontId) {
+      onSelectEnglishFont(ENGLISH_FONTS[0]);
+    }
+
+    const linkEl = document.getElementById(`gfont-${fontId}`);
+    if (linkEl) linkEl.remove();
+  };
+
+  const customPersianIds = new Set(customPersianFonts.map((f) => f.id));
+  const customEnglishIds = new Set(customEnglishFonts.map((f) => f.id));
   const allPersianFonts = [...customPersianFonts, ...PERSIAN_FONTS];
   const allEnglishFonts = [...customEnglishFonts, ...ENGLISH_FONTS];
 
@@ -127,6 +165,7 @@ export const FontSelector: React.FC<FontSelectorProps> = ({
         }`}
         title="تنظیمات قلم و تایپوگرافی یا افزودن از گوگل فونتز"
         aria-label="انتخاب فونت فارسی و انگلیسی"
+        aria-expanded={isOpen}
       >
         <Type className={`w-3.5 h-3.5 ${isDark ? 'text-[#c67d58]' : 'text-[#8f4b2d]'}`} />
         <span className="font-medium hidden sm:inline">فونت:</span>
@@ -138,12 +177,13 @@ export const FontSelector: React.FC<FontSelectorProps> = ({
 
       {isOpen && (
         <div
-          className={`absolute top-full mt-1.5 left-0 sm:left-auto sm:right-0 w-[350px] sm:w-[420px] rounded-lg shadow-2xl border z-50 overflow-hidden flex flex-col animate-in fade-in zoom-in-95 duration-100 ${
+          className={`fixed inset-x-3 top-24 sm:inset-x-auto sm:absolute sm:top-full sm:mt-1.5 sm:right-0 sm:w-[420px] max-w-[calc(100vw-1.5rem)] rounded-lg shadow-2xl border z-50 overflow-hidden flex flex-col animate-in fade-in zoom-in-95 duration-100 ${
             isDark
               ? 'bg-[#181a1e] border-[#2e333b] text-[#edece6]'
               : 'bg-[#faf9f5] border-[#dbd8ce] text-[#1e2022]'
           }`}
           dir="rtl"
+          data-testid="font-selector-popover"
         >
           {/* Header */}
           <div
@@ -224,16 +264,29 @@ export const FontSelector: React.FC<FontSelectorProps> = ({
           </div>
 
           {/* Tab Content */}
-          <div className="max-h-[350px] overflow-y-auto p-2 space-y-1">
+          <div className="max-h-[340px] overflow-y-auto p-2 pb-4 space-y-1">
             {/* TAB 1: PERSIAN FONTS */}
             {activeTab === 'persian' &&
               allPersianFonts.map((font) => {
                 const isSelected = selectedPersianFont.id === font.id;
+                const isCustom = customPersianIds.has(font.id);
                 return (
-                  <button
+                  <div
                     key={font.id}
-                    onClick={() => onSelectPersianFont(font)}
-                    className={`w-full text-right p-2.5 rounded-md transition-all flex flex-col gap-1 border ${
+                    onClick={() => {
+                      onSelectPersianFont(font);
+                      setIsOpen(false);
+                    }}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onSelectPersianFont(font);
+                        setIsOpen(false);
+                      }
+                    }}
+                    className={`w-full text-right p-2.5 rounded-md transition-all flex flex-col gap-1 border cursor-pointer ${
                       isSelected
                         ? isDark
                           ? 'bg-[#232932] border-[#c67d58]/60 text-white'
@@ -244,11 +297,11 @@ export const FontSelector: React.FC<FontSelectorProps> = ({
                     }`}
                   >
                     <div className="flex items-center justify-between w-full">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-bold">{font.name}</span>
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-xs font-bold truncate">{font.name}</span>
                         {font.category && (
                           <span
-                            className={`text-[9px] px-1.5 py-0.5 rounded capitalize ${
+                            className={`text-[9px] px-1.5 py-0.5 rounded capitalize shrink-0 ${
                               isDark ? 'bg-[#16181b] text-[#9b9991]' : 'bg-[#e2dfd5] text-[#55524b]'
                             }`}
                           >
@@ -256,11 +309,24 @@ export const FontSelector: React.FC<FontSelectorProps> = ({
                           </span>
                         )}
                       </div>
-                      {isSelected && (
-                        <Check
-                          className={`w-4 h-4 ${isDark ? 'text-[#c67d58]' : 'text-[#8f4b2d]'}`}
-                        />
-                      )}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {isCustom && (
+                          <button
+                            type="button"
+                            onClick={(e) => handleDeleteCustomFont(e, font.id, 'fa')}
+                            className="p-1 rounded opacity-60 hover:opacity-100 hover:text-red-400 transition-opacity"
+                            title="حذف این فونت سفارشی"
+                            aria-label={`حذف فونت ${font.name}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {isSelected && (
+                          <Check
+                            className={`w-4 h-4 ${isDark ? 'text-[#c67d58]' : 'text-[#8f4b2d]'}`}
+                          />
+                        )}
+                      </div>
                     </div>
                     {font.previewText && (
                       <div
@@ -273,7 +339,7 @@ export const FontSelector: React.FC<FontSelectorProps> = ({
                     {font.description && (
                       <p className="text-[10px] opacity-60 truncate">{font.description}</p>
                     )}
-                  </button>
+                  </div>
                 );
               })}
 
@@ -281,11 +347,24 @@ export const FontSelector: React.FC<FontSelectorProps> = ({
             {activeTab === 'english' &&
               allEnglishFonts.map((font) => {
                 const isSelected = selectedEnglishFont.id === font.id;
+                const isCustom = customEnglishIds.has(font.id);
                 return (
-                  <button
+                  <div
                     key={font.id}
-                    onClick={() => onSelectEnglishFont(font)}
-                    className={`w-full text-left p-2.5 rounded-md transition-all flex flex-col gap-1 border ${
+                    onClick={() => {
+                      onSelectEnglishFont(font);
+                      setIsOpen(false);
+                    }}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onSelectEnglishFont(font);
+                        setIsOpen(false);
+                      }
+                    }}
+                    className={`w-full text-left p-2.5 rounded-md transition-all flex flex-col gap-1 border cursor-pointer ${
                       isSelected
                         ? isDark
                           ? 'bg-[#232932] border-[#c67d58]/60 text-white'
@@ -297,11 +376,11 @@ export const FontSelector: React.FC<FontSelectorProps> = ({
                     dir="ltr"
                   >
                     <div className="flex items-center justify-between w-full">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-bold">{font.name}</span>
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-xs font-bold truncate">{font.name}</span>
                         {font.category && (
                           <span
-                            className={`text-[9px] px-1.5 py-0.5 rounded capitalize ${
+                            className={`text-[9px] px-1.5 py-0.5 rounded capitalize shrink-0 ${
                               isDark ? 'bg-[#16181b] text-[#9b9991]' : 'bg-[#e2dfd5] text-[#55524b]'
                             }`}
                           >
@@ -309,11 +388,24 @@ export const FontSelector: React.FC<FontSelectorProps> = ({
                           </span>
                         )}
                       </div>
-                      {isSelected && (
-                        <Check
-                          className={`w-4 h-4 ${isDark ? 'text-[#c67d58]' : 'text-[#8f4b2d]'}`}
-                        />
-                      )}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {isCustom && (
+                          <button
+                            type="button"
+                            onClick={(e) => handleDeleteCustomFont(e, font.id, 'en')}
+                            className="p-1 rounded opacity-60 hover:opacity-100 hover:text-red-400 transition-opacity"
+                            title="Remove custom font"
+                            aria-label={`Remove ${font.name}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {isSelected && (
+                          <Check
+                            className={`w-4 h-4 ${isDark ? 'text-[#c67d58]' : 'text-[#8f4b2d]'}`}
+                          />
+                        )}
+                      </div>
                     </div>
                     {font.previewText && (
                       <div
@@ -326,14 +418,13 @@ export const FontSelector: React.FC<FontSelectorProps> = ({
                     {font.description && (
                       <p className="text-[10px] opacity-60 truncate">{font.description}</p>
                     )}
-                  </button>
+                  </div>
                 );
               })}
 
             {/* TAB 3: GOOGLE FONTS API ADDER */}
             {activeTab === 'google' && (
-              <div className="p-2 space-y-4 text-xs">
-                {/* Information Card */}
+              <div className="p-2 pb-4 space-y-4 text-xs">
                 <div
                   className={`p-3 rounded-lg border leading-relaxed ${
                     isDark
@@ -384,7 +475,7 @@ export const FontSelector: React.FC<FontSelectorProps> = ({
                         type="text"
                         value={inputFontName}
                         onChange={(e) => setInputFontName(e.target.value)}
-                        onKeyDown={(e) => e.key === 'Enter' && handleFetchGoogleFont()}
+                        onKeyDown={(e) => e.key === 'Enter' && void handleFetchGoogleFont()}
                         placeholder={
                           fontLanguage === 'fa'
                             ? 'مثال: Amiri یا Cairo یا Lateef'
@@ -402,7 +493,7 @@ export const FontSelector: React.FC<FontSelectorProps> = ({
                     </div>
 
                     <button
-                      onClick={() => handleFetchGoogleFont()}
+                      onClick={() => void handleFetchGoogleFont()}
                       disabled={isLoadingGoogle || !inputFontName.trim()}
                       className={`px-3 py-2 rounded font-medium text-xs flex items-center gap-1.5 transition-all disabled:opacity-50 ${
                         isDark
@@ -425,7 +516,6 @@ export const FontSelector: React.FC<FontSelectorProps> = ({
                   </div>
                 </div>
 
-                {/* Friendly Simple Error Message */}
                 {errorMessage && (
                   <div
                     className={`p-3 rounded-lg border text-[11px] leading-relaxed flex items-start gap-2 animate-in fade-in ${
@@ -442,7 +532,6 @@ export const FontSelector: React.FC<FontSelectorProps> = ({
                   </div>
                 )}
 
-                {/* Success Message */}
                 {successMessage && (
                   <div
                     className={`p-3 rounded-lg border text-[11px] leading-relaxed flex items-center gap-2 animate-in fade-in ${
@@ -456,7 +545,6 @@ export const FontSelector: React.FC<FontSelectorProps> = ({
                   </div>
                 )}
 
-                {/* Quick Popular Suggestions */}
                 <div className="space-y-2 pt-2 border-t border-dashed border-current/20">
                   <div className="text-[11px] font-semibold opacity-70 flex items-center gap-1">
                     <Sparkles className="w-3 h-3" />

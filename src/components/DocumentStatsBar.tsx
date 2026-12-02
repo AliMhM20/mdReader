@@ -1,6 +1,6 @@
 import React from 'react';
 import { ReadingStats } from '../utils/markdownParser';
-import { AlignRight, AlignLeft, Clock, FileText, Check, Type } from 'lucide-react';
+import { AlignRight, AlignLeft, Clock, Check, Type } from 'lucide-react';
 import { FontOption } from '../data/fonts';
 
 interface DocumentStatsBarProps {
