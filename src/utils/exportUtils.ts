@@ -99,6 +99,7 @@ export function buildExportHtmlDocument(
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/parastoo-font@v1.0.0-alpha5/dist/font-face.css">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/gandom-font@v0.5.1/dist/font-face.css">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/tanha-font@latest/dist/font-face.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.css" crossorigin="anonymous">
   <style>
     :root {
       color-scheme: ${theme === 'dark' ? 'dark' : 'light'};
@@ -154,6 +155,14 @@ export function buildExportHtmlDocument(
       border-end-end-radius: 6px;
       margin: 1.5rem 0;
     }
+    .katex-inline-wrap { direction: ltr; unicode-bidi: isolate; margin-inline: 0.12em; }
+    .katex-display-wrap { direction: ltr; text-align: center; margin: 1.15rem 0; overflow-x: auto; }
+    blockquote.markdown-callout .callout-title { font-weight: 700; margin-bottom: 0.35rem; }
+    blockquote.callout-note { border-inline-start-color: #4f86c6; }
+    blockquote.callout-tip { border-inline-start-color: #4c9a68; }
+    blockquote.callout-important { border-inline-start-color: #9b6bc7; }
+    blockquote.callout-warning { border-inline-start-color: #d1943b; }
+    blockquote.callout-caution { border-inline-start-color: #c95252; }
     table {
       width: 100%;
       border-collapse: collapse;
@@ -300,6 +309,10 @@ export async function exportAsPdfFromHtml(options: PdfExportOptions): Promise<vo
       margin: 14px 0;
       border-radius: 4px;
     }
+    .pdf-render-root .katex-inline-wrap { direction: ltr; unicode-bidi: isolate; margin-inline: 0.12em; }
+    .pdf-render-root .katex-display-wrap { direction: ltr; text-align: center; margin: 12px 0; }
+    .pdf-render-root .katex { font-size: 1.02em; direction: ltr; }
+    .pdf-render-root blockquote.markdown-callout .callout-title { font-weight: 700; margin-bottom: 4px; }
     .pdf-render-root code {
       font-family: 'JetBrains Mono', 'Fira Code', monospace;
       font-size: 0.86em;
@@ -375,7 +388,9 @@ export async function exportAsPdfFromHtml(options: PdfExportOptions): Promise<vo
 
     const rootRect = contentRoot.getBoundingClientRect();
     const atomicBlocks = Array.from(
-      contentRoot.querySelectorAll('h1, h2, h3, h4, h5, h6, p, pre, blockquote, tr, li, hr, img')
+      contentRoot.querySelectorAll(
+        'h1, h2, h3, h4, h5, h6, p, pre, blockquote, .katex-display-wrap, tr, li, hr, img'
+      )
     ).map((el) => {
       const r = el.getBoundingClientRect();
       return {

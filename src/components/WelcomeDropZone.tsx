@@ -42,19 +42,15 @@ export const WelcomeDropZone: React.FC<WelcomeDropZoneProps> = ({
     setIsHovering(true);
   };
 
-  const handleDragLeave = () => {
-    setIsHovering(false);
+  const handleDragLeave = (e: React.DragEvent) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+      setIsHovering(false);
+    }
   };
 
-  const handleDrop = (e: React.DragEvent) => {
+  const handleDrop = () => {
+    // Allow the drop event to bubble to window's unified drop handler in App.tsx
     setIsHovering(false);
-    if (!e.dataTransfer?.files || e.dataTransfer.files.length === 0) return;
-    e.preventDefault();
-    // Let window drop handler process files or handle directly if isolated
-    if (e.currentTarget.contains(e.target as Node)) {
-      e.stopPropagation();
-      onOpenFiles(Array.from(e.dataTransfer.files));
-    }
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {

@@ -181,3 +181,67 @@ int main() { return 0; }
   const code = pre?.querySelector('code');
   assert.ok(code?.className.includes('language-c++'));
 });
+
+test('renderMarkdown supports KaTeX math delimiters, preserves RTL, and guards currency', () => {
+  const mathDoc = `
+# مراحل کامل آموزش در ایپاک $t$
+
+| نماد | توضیح |
+| :--- | :--- |
+| $a_j^{(l)}$ | در لایه ورودی $a_i^{(0)} = z_{i,p}$، و $k$-ام |
+
+1. **ورودی خالص لایه $l$**:
+   $$net_j^{(l)} = \\sum_{i=1}^{N_{l-1}+1} w_{ji}^{(l)} \\cdot a_i^{(l-1)}$$
+
+فرمول درون‌خطی با پرانتز استاندارد \\(x^2 + y^2 = z^2\\) و بلاک:
+
+\\[
+E_T \\leftarrow \\frac{E_T}{P_T \\cdot K}
+\\]
+
+\`\`\`math
+f(x) = \\int_0^1 x^2\\,dx
+\`\`\`
+
+قیمت محصول $100 و با تخفیف $200 و بازه $100-$200 است.
+
+> [!NOTE] نکته ریاضی
+> مقدار $\\eta$ ثابت است.
+`;
+
+  assert.equal(isRTL(mathDoc), true);
+
+  const headings = extractHeadings(mathDoc);
+  assert.equal(headings[0].text, 'مراحل کامل آموزش در ایپاک t');
+
+  const html = renderMarkdown(mathDoc, sanitizer);
+  const doc = new JSDOM(html).window.document;
+
+  const inlineMaths = doc.querySelectorAll('.katex-inline-wrap');
+  assert.ok(inlineMaths.length >= 6);
+  inlineMaths.forEach((el) => {
+    assert.equal(el.getAttribute('dir'), 'ltr');
+    assert.ok(el.querySelector('.katex'));
+  });
+
+  const displayMaths = doc.querySelectorAll('.katex-display-wrap');
+  assert.equal(displayMaths.length, 3);
+  displayMaths.forEach((el) => {
+    assert.equal(el.getAttribute('dir'), 'ltr');
+    assert.ok(el.querySelector('.katex'));
+  });
+
+  // Currency $100 and $200 must NOT become KaTeX formulas
+  const bodyText = doc.body.textContent || '';
+  assert.ok(bodyText.includes('$100'));
+  assert.ok(bodyText.includes('$200'));
+  assert.ok(bodyText.includes('$100-$200'));
+
+  // No broken raw markdown italic tags inside formulas
+  assert.equal(doc.querySelectorAll('em').length, 0);
+
+  // Callout rendered properly
+  const callout = doc.querySelector('blockquote.markdown-callout.callout-note');
+  assert.ok(callout);
+  assert.ok(callout.querySelector('.callout-title')?.textContent?.includes('نکته ریاضی'));
+});

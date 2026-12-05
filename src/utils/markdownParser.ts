@@ -1,8 +1,10 @@
 /**
- * Markdown parsing, heading extraction, RTL detection, and plain-text utilities
+ * Markdown parsing, KaTeX math typesetting, Callouts, heading extraction,
+ * RTL detection, and plain-text utilities
  */
-import { Marked, Renderer, type Token, type Tokens } from 'marked';
+import { Marked, Renderer, type MarkedExtension, type Token, type Tokens } from 'marked';
 import DOMPurify from 'dompurify';
+import katex from 'katex';
 import hljs from './hljsSetup.ts';
 
 export interface HeadingItem {
@@ -20,10 +22,20 @@ export interface ReadingStats {
   headingsCount: number;
 }
 
-const baseMarked = new Marked({
-  gfm: true,
-  breaks: true,
-});
+interface MathToken extends Tokens.Generic {
+  type: 'mathBlock' | 'mathInline';
+  raw: string;
+  text: string;
+  displayMode: boolean;
+}
+
+const CALLOUT_LABELS: Record<string, string> = {
+  note: 'نکته',
+  tip: 'پیشنهاد',
+  important: 'مهم',
+  warning: 'هشدار',
+  caution: 'احتیاط',
+};
 
 function escapeHtml(value: string): string {
   return value
@@ -50,10 +62,180 @@ function isSafeHref(href: string | null | undefined): boolean {
   if (!trimmed) return false;
   if (trimmed.startsWith('#')) return true;
   if (/^(https?:|mailto:|tel:)/i.test(trimmed)) return true;
-  // Disallow dangerous protocols like javascript:, vbscript:, data:
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return false;
   return true;
 }
+
+function renderKatexExpression(tex: string, displayMode: boolean): string {
+  const rendered = katex.renderToString(tex, {
+    displayMode,
+    output: 'html',
+    throwOnError: false,
+    strict: false,
+    trust: false,
+  });
+
+  if (displayMode) {
+    return `<div class="katex-display-wrap" dir="ltr">${rendered}</div>\n`;
+  }
+  return `<span class="katex-inline-wrap" dir="ltr">${rendered}</span>`;
+}
+
+function findUnescapedMathStart(src: string): number | undefined {
+  let idx = 0;
+  while (idx < src.length) {
+    const ch = src[idx];
+    if (ch === '\\') {
+      const next = src[idx + 1];
+      if (next === '(' || next === '[') {
+        return idx;
+      }
+      idx += 2;
+      continue;
+    }
+    if (ch === '$') {
+      return idx;
+    }
+    idx += 1;
+  }
+  return undefined;
+}
+
+function createMathMarkedExtension(): MarkedExtension {
+  return {
+    hooks: {
+      emStrongMask(src: string) {
+        return src
+          .replace(/\$\$[\s\S]+?\$\$/g, (m) => 'a'.repeat(m.length))
+          .replace(/\\\[[\s\S]+?\\\]/g, (m) => 'a'.repeat(m.length))
+          .replace(/\\\([\s\S]+?\\\)/g, (m) => 'a'.repeat(m.length))
+          .replace(/(^|[^\\])\$(?!\s)(?:\\.|[^$\\\n])+?(?<!\s)\$(?!\d)/g, (m, prefix: string) => {
+            return prefix + 'a'.repeat(m.length - prefix.length);
+          });
+      },
+    },
+    extensions: [
+      {
+        name: 'mathBlock',
+        level: 'block',
+        start(src: string) {
+          const match = src.match(/^[ ]{0,3}(?:\$\$|\\\[)/m);
+          return match ? match.index : undefined;
+        },
+        tokenizer(src: string) {
+          const multilineDollar = src.match(
+            /^[ ]{0,3}\$\$[ \t]*\r?\n([\s\S]+?)\r?\n[ ]{0,3}\$\$[ \t]*(?:\r?\n|$)/
+          );
+          if (multilineDollar) {
+            return {
+              type: 'mathBlock',
+              raw: multilineDollar[0],
+              text: multilineDollar[1].trim(),
+              displayMode: true,
+            } satisfies MathToken;
+          }
+
+          const singlelineDollar = src.match(
+            /^[ ]{0,3}\$\$([^\n]+?)\$\$[ \t]*(?:\r?\n|$)/
+          );
+          if (singlelineDollar && singlelineDollar[1].trim()) {
+            return {
+              type: 'mathBlock',
+              raw: singlelineDollar[0],
+              text: singlelineDollar[1].trim(),
+              displayMode: true,
+            } satisfies MathToken;
+          }
+
+          const bracketBlock = src.match(
+            /^[ ]{0,3}\\\[([\s\S]+?)\\\][ \t]*(?:\r?\n|$)/
+          );
+          if (bracketBlock && bracketBlock[1].trim()) {
+            return {
+              type: 'mathBlock',
+              raw: bracketBlock[0],
+              text: bracketBlock[1].trim(),
+              displayMode: true,
+            } satisfies MathToken;
+          }
+
+          return undefined;
+        },
+        renderer(token: Tokens.Generic) {
+          const mathToken = token as MathToken;
+          return renderKatexExpression(mathToken.text, true);
+        },
+      },
+      {
+        name: 'mathInline',
+        level: 'inline',
+        start: findUnescapedMathStart,
+        tokenizer(src: string) {
+          // Display math inside tight list items or paragraphs (e.g. "1. item\n   $$...$$")
+          const displayDollar = src.match(/^\$\$([\s\S]+?)\$\$/);
+          if (displayDollar && displayDollar[1].trim()) {
+            return {
+              type: 'mathInline',
+              raw: displayDollar[0],
+              text: displayDollar[1].trim(),
+              displayMode: true,
+            } satisfies MathToken;
+          }
+
+          const displayBracket = src.match(/^\\\[([\s\S]+?)\\\]/);
+          if (displayBracket && displayBracket[1].trim()) {
+            return {
+              type: 'mathInline',
+              raw: displayBracket[0],
+              text: displayBracket[1].trim(),
+              displayMode: true,
+            } satisfies MathToken;
+          }
+
+          const inlineParen = src.match(/^\\\(([\s\S]+?)\\\)/);
+          if (inlineParen && inlineParen[1].trim()) {
+            return {
+              type: 'mathInline',
+              raw: inlineParen[0],
+              text: inlineParen[1].trim(),
+              displayMode: false,
+            } satisfies MathToken;
+          }
+
+          // Standard inline $...$ (guards against currency like "$100 and $200" or "$100-$200")
+          const inlineDollar = src.match(
+            /^\$(?!\s)((?:\\.|[^$\\\n])+?)(?<!\s)\$(?!\d)/
+          );
+          if (inlineDollar && inlineDollar[1].trim()) {
+            return {
+              type: 'mathInline',
+              raw: inlineDollar[0],
+              text: inlineDollar[1].trim(),
+              displayMode: false,
+            } satisfies MathToken;
+          }
+
+          return undefined;
+        },
+        renderer(token: Tokens.Generic) {
+          const mathToken = token as MathToken;
+          return renderKatexExpression(mathToken.text, mathToken.displayMode);
+        },
+      },
+    ],
+  };
+}
+
+function createBaseMarked(): Marked {
+  const instance = new Marked({
+    gfm: true,
+    breaks: true,
+  });
+  instance.use(createMathMarkedExtension());
+  return instance;
+}
+
+const baseMarked = createBaseMarked();
 
 /**
  * Extract plain readable text from Marked inline tokens
@@ -64,6 +246,9 @@ export function extractInlinePlainText(tokens?: Token[]): string {
   return tokens
     .map((token) => {
       switch (token.type) {
+        case 'mathInline':
+        case 'mathBlock':
+          return (token as MathToken).text || '';
         case 'text': {
           const textToken = token as Tokens.Text;
           if (textToken.tokens && textToken.tokens.length > 0) {
@@ -100,7 +285,7 @@ export function extractInlinePlainText(tokens?: Token[]): string {
 
 /**
  * Detect if text has strong RTL (Persian / Arabic / Hebrew) characteristics,
- * ignoring fenced/inline code blocks, URLs, frontmatter, and HTML tags.
+ * ignoring fenced/inline code blocks, LaTeX formulas, URLs, frontmatter, and HTML tags.
  */
 export function isRTL(text: string): boolean {
   if (!text) return false;
@@ -109,6 +294,10 @@ export function isRTL(text: string): boolean {
     .replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '')
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/~~~[\s\S]*?~~~/g, ' ')
+    .replace(/\$\$[\s\S]*?\$\$/g, ' ')
+    .replace(/\\\[[\s\S]*?\\\]/g, ' ')
+    .replace(/\\\([\s\S]*?\\\)/g, ' ')
+    .replace(/(^|[^\\])\$(?!\s)(?:\\.|[^$\\\n])+?(?<!\s)\$(?!\d)/g, '$1 ')
     .replace(/`[^`]+`/g, ' ')
     .replace(/https?:\/\/\S+/g, ' ')
     .replace(/<[^>]+>/g, ' ');
@@ -224,6 +413,11 @@ function tokensToPlainText(tokens: Token[], listIndent: number = 0): string {
     switch (token.type) {
       case 'space':
         break;
+      case 'mathBlock': {
+        const math = token as MathToken;
+        if (math.text) parts.push(math.text);
+        break;
+      }
       case 'heading': {
         const heading = token as Tokens.Heading;
         const text = extractInlinePlainText(heading.tokens).trim();
@@ -277,9 +471,14 @@ function tokensToPlainText(tokens: Token[], listIndent: number = 0): string {
           for (const child of item.tokens) {
             if (child.type === 'list') {
               nestedPieces.push(tokensToPlainText([child], listIndent + 1));
+            } else if (child.type === 'mathBlock') {
+              const txt = (child as MathToken).text?.trim();
+              if (txt) nestedPieces.push(`${indentPrefix}  ${txt}`);
             } else if (child.type === 'text') {
               const t = child as Tokens.Text;
-              const txt = t.tokens ? extractInlinePlainText(t.tokens) : decodeBasicEntities(t.text || '');
+              const txt = t.tokens
+                ? extractInlinePlainText(t.tokens)
+                : decodeBasicEntities(t.text || '');
               if (txt.trim()) inlinePieces.push(txt.trim());
             } else if (child.type === 'paragraph') {
               const p = child as Tokens.Paragraph;
@@ -352,16 +551,13 @@ export function markdownToPlainText(markdown: string): string {
 }
 
 export interface SanitizerLike {
-  sanitize: (
-    dirty: string,
-    config?: Record<string, unknown>
-  ) => string;
+  sanitize: (dirty: string, config?: Record<string, unknown>) => string;
   isSupported?: boolean;
 }
 
 /**
- * Render Markdown to sanitized HTML with syntax highlighting, safe links, and unique heading IDs.
- * Never parses untrusted HTML into an un-sanitized DOM node.
+ * Render Markdown to sanitized HTML with KaTeX math, Callouts, syntax highlighting,
+ * safe links, and unique heading IDs. Never parses untrusted HTML into an un-sanitized DOM node.
  */
 export function renderMarkdown(markdown: string, customSanitizer?: SanitizerLike): string {
   if (!markdown) return '';
@@ -381,6 +577,11 @@ export function renderMarkdown(markdown: string, customSanitizer?: SanitizerLike
 
     renderer.code = function ({ text, lang }: Tokens.Code) {
       const rawLang = (lang || '').trim().split(/\s+/)[0].toLowerCase();
+
+      if (rawLang === 'math' || rawLang === 'katex') {
+        return renderKatexExpression(text.trim(), true);
+      }
+
       let highlighted = '';
       let langClass = '';
 
@@ -406,6 +607,55 @@ export function renderMarkdown(markdown: string, customSanitizer?: SanitizerLike
       return `<code dir="ltr">${escapeHtml(text)}</code>`;
     };
 
+    renderer.blockquote = function ({ tokens }: Tokens.Blockquote) {
+      const firstToken = tokens[0];
+      if (firstToken && firstToken.type === 'paragraph') {
+        const firstPara = firstToken as Tokens.Paragraph;
+        const rawMatch = firstPara.raw.match(
+          /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:[ \t]+([^\r\n]*))?(?:\r?\n([\s\S]*))?$/i
+        );
+        if (rawMatch) {
+          const calloutType = rawMatch[1].toLowerCase();
+          const title = rawMatch[2]?.trim() || CALLOUT_LABELS[calloutType] || rawMatch[1];
+
+          // Strip the leading `[!TYPE]` marker line from first paragraph tokens
+          const remainingTokens: Token[] = [...tokens];
+          const firstParaTokens: Token[] = firstPara.tokens ? [...firstPara.tokens] : [];
+          if (firstParaTokens.length > 0 && firstParaTokens[0].type === 'text') {
+            const firstText = firstParaTokens[0] as Tokens.Text;
+            const cleanedText = (firstText.text || '').replace(
+              /^\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][^\r\n]*(?:\r?\n)?/i,
+              ''
+            );
+            if (cleanedText) {
+              const cleanedInline = baseMarked.Lexer.lexInline(cleanedText, baseMarked.defaults);
+              firstParaTokens.splice(0, 1, ...cleanedInline);
+            } else {
+              firstParaTokens.shift();
+              const nextTok: Token | undefined = firstParaTokens[0];
+              if (nextTok && nextTok.type === 'br') {
+                firstParaTokens.shift();
+              }
+            }
+          }
+
+          if (firstParaTokens.length > 0) {
+            remainingTokens[0] = { ...firstPara, tokens: firstParaTokens };
+          } else {
+            remainingTokens.shift();
+          }
+
+          const bodyHtml = this.parser.parse(remainingTokens);
+          return `<blockquote class="markdown-callout callout-${calloutType}"><div class="callout-title">${escapeHtml(
+            title
+          )}</div>${bodyHtml}</blockquote>\n`;
+        }
+      }
+
+      const body = this.parser.parse(tokens);
+      return `<blockquote>\n${body}</blockquote>\n`;
+    };
+
     renderer.link = function ({ href, title, tokens }: Tokens.Link) {
       const innerHtml = this.parser.parseInline(tokens);
       if (!isSafeHref(href)) {
@@ -425,13 +675,14 @@ export function renderMarkdown(markdown: string, customSanitizer?: SanitizerLike
       breaks: true,
       renderer,
     });
+    instance.use(createMathMarkedExtension());
 
     const rawHtml = instance.parse(markdown) as string;
     const sanitizer = customSanitizer || (DOMPurify as unknown as SanitizerLike);
 
     if (sanitizer && typeof sanitizer.sanitize === 'function' && sanitizer.isSupported !== false) {
       return sanitizer.sanitize(rawHtml, {
-        ADD_ATTR: ['target', 'rel', 'id', 'class', 'dir'],
+        ADD_ATTR: ['target', 'rel', 'id', 'class', 'dir', 'style', 'aria-hidden'],
         FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form'],
         FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'onfocus', 'onblur'],
         ALLOW_UNKNOWN_PROTOCOLS: false,

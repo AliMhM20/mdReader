@@ -130,6 +130,58 @@
   border-inline-start-color: var(--link-color, currentColor);
 }
 
+/* GitHub / Obsidian Callouts */
+.markdown-body blockquote.markdown-callout {
+  padding: 0.9rem 1.35rem;
+}
+
+.markdown-body blockquote.markdown-callout .callout-title {
+  font-weight: 700;
+  font-size: 0.92em;
+  margin-bottom: 0.4rem;
+  letter-spacing: 0.01em;
+}
+
+.markdown-body blockquote.markdown-callout > p:last-child {
+  margin-bottom: 0;
+}
+
+.markdown-body blockquote.callout-note { border-inline-start-color: #4f86c6; }
+.markdown-body blockquote.callout-note .callout-title { color: #5b97dd; }
+.markdown-body blockquote.callout-tip { border-inline-start-color: #4c9a68; }
+.markdown-body blockquote.callout-tip .callout-title { color: #5cb67c; }
+.markdown-body blockquote.callout-important { border-inline-start-color: #9b6bc7; }
+.markdown-body blockquote.callout-important .callout-title { color: #b182dc; }
+.markdown-body blockquote.callout-warning { border-inline-start-color: #d1943b; }
+.markdown-body blockquote.callout-warning .callout-title { color: #e2a74c; }
+.markdown-body blockquote.callout-caution { border-inline-start-color: #c95252; }
+.markdown-body blockquote.callout-caution .callout-title { color: #df6666; }
+
+/* KaTeX Math Rendering (Strict LTR Isolation for RTL Persian prose) */
+.markdown-body .katex-inline-wrap {
+  direction: ltr;
+  unicode-bidi: isolate;
+  margin-inline: 0.12em;
+}
+
+.markdown-body .katex-display-wrap {
+  direction: ltr;
+  text-align: center;
+  margin: 1.15rem 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.25rem 0;
+}
+
+.markdown-body .katex {
+  font-size: 1.05em;
+  direction: ltr;
+}
+
+.markdown-body .katex-display {
+  margin: 0;
+}
+
 /* Classical Minimal Table */
 .markdown-body table {
   width: 100%;
@@ -299,6 +351,13 @@
     color: #2b2b2b !important;
     border-inline-start-color: #6b685e !important;
     page-break-inside: avoid;
+    break-inside: avoid;
+  }
+
+  .markdown-body pre,
+  .markdown-body .katex-display-wrap {
+    page-break-inside: avoid;
+    break-inside: avoid;
   }
 
   .markdown-body table {

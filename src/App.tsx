@@ -217,7 +217,6 @@ export default function App() {
     initialSettings.englishFont
   );
 
-  const dragCounterRef = useRef<number>(0);
   const globalFileInputRef = useRef<HTMLInputElement | null>(null);
   const paneScrollRef0 = useRef<HTMLDivElement | null>(null);
   const paneScrollRef1 = useRef<HTMLDivElement | null>(null);
@@ -369,6 +368,7 @@ export default function App() {
   // Handle opening one or more files with extension/size validation
   const handleOpenFiles = useCallback(
     (files: File[]) => {
+      setIsDragging(false);
       Array.from(files).forEach((file) => {
         if (!isSupportedTextFile(file)) {
           showToast(
@@ -568,10 +568,9 @@ export default function App() {
     setIsExportModalOpen(true);
   }, [activeFile, handleMarkSaved, showToast]);
 
-  // Global Drag & Drop on window (only activates when dragging actual files)
+  // Global Drag & Drop on window (uses boundary detection instead of fragile counter)
   useEffect(() => {
     const resetDrag = () => {
-      dragCounterRef.current = 0;
       setIsDragging(false);
     };
 
@@ -580,15 +579,19 @@ export default function App() {
     const handleDragEnter = (e: DragEvent) => {
       if (!hasFiles(e)) return;
       e.preventDefault();
-      dragCounterRef.current += 1;
       setIsDragging(true);
     };
 
     const handleDragLeave = (e: DragEvent) => {
       if (!hasFiles(e)) return;
       e.preventDefault();
-      dragCounterRef.current -= 1;
-      if (dragCounterRef.current <= 0) {
+      const leftViewport =
+        e.relatedTarget === null ||
+        e.clientX <= 0 ||
+        e.clientY <= 0 ||
+        e.clientX >= window.innerWidth ||
+        e.clientY >= window.innerHeight;
+      if (leftViewport) {
         resetDrag();
       }
     };
@@ -596,18 +599,28 @@ export default function App() {
     const handleDragOver = (e: DragEvent) => {
       if (!hasFiles(e)) return;
       e.preventDefault();
+      setIsDragging(true);
     };
 
     const handleDrop = (e: DragEvent) => {
-      if (!hasFiles(e)) {
-        resetDrag();
-        return;
-      }
-      e.preventDefault();
       resetDrag();
+      if (!hasFiles(e)) return;
+      e.preventDefault();
 
       if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
         handleOpenFiles(Array.from(e.dataTransfer.files));
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        resetDrag();
+      }
+    };
+
+    const handleEscapeWhileDragging = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        resetDrag();
       }
     };
 
@@ -617,6 +630,8 @@ export default function App() {
     window.addEventListener('drop', handleDrop);
     window.addEventListener('dragend', resetDrag);
     window.addEventListener('blur', resetDrag);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('keydown', handleEscapeWhileDragging);
 
     return () => {
       window.removeEventListener('dragenter', handleDragEnter);
@@ -625,6 +640,8 @@ export default function App() {
       window.removeEventListener('drop', handleDrop);
       window.removeEventListener('dragend', resetDrag);
       window.removeEventListener('blur', resetDrag);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('keydown', handleEscapeWhileDragging);
     };
   }, [handleOpenFiles]);
 
