@@ -285,6 +285,63 @@
 .hljs-variable, .hljs-attribute { color: #5a738e; }
 .hljs-function { color: #4a6fa5; }
 
+/* Proportional Print & Paper-Preview Typography (uses em instead of root rem) */
+.print-paper-body h1 {
+  font-size: 1.75em;
+  border-bottom: 1px solid #d5d3cb;
+  padding-bottom: 0.35em;
+  margin-top: 0;
+}
+
+.print-paper-body h2 {
+  font-size: 1.38em;
+  border-bottom: 1px solid #e4e2da;
+  padding-bottom: 0.25em;
+}
+
+.print-paper-body h3 {
+  font-size: 1.18em;
+}
+
+.print-paper-body h4 {
+  font-size: 1.05em;
+}
+
+.print-paper-body table {
+  display: table;
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.print-paper-body th {
+  background: #f4f3ec;
+  color: #111111;
+}
+
+.print-paper-body td,
+.print-paper-body th {
+  border-color: #d5d3cb;
+}
+
+.print-paper-body pre {
+  background: #fbfbf9;
+  color: #111111;
+  border: 1px solid #d5d3cb;
+  padding-top: 0.9rem;
+}
+
+.print-paper-body code:not(pre code) {
+  background: #f4f3ec;
+  color: #111111;
+  border-color: #d5d3cb;
+}
+
+.print-paper-body blockquote {
+  background: #f8f7f2;
+  color: #2b2b2b;
+  border-inline-start-color: #8f4b2d;
+}
+
 /* Print Media Rules */
 @media print {
   html,
@@ -299,11 +356,13 @@
     max-height: none !important;
     overflow: visible !important;
     display: block !important;
-  }
-
-  body {
     background: #ffffff !important;
+    background-color: #ffffff !important;
     color: #111111 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
   }
 
   .no-print {
@@ -321,7 +380,9 @@
     margin: 0 !important;
     box-shadow: none !important;
     border: none !important;
-    background: #ffffff !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    background-color: transparent !important;
     color: #111111 !important;
     font-size: 11pt !important;
   }
@@ -329,7 +390,7 @@
   .markdown-body {
     color: #111111 !important;
     font-size: 11pt !important;
-    line-height: 1.65 !important;
+    line-height: 1.7 !important;
   }
 
   .markdown-body pre {
@@ -377,4 +438,9 @@
     page-break-after: avoid;
     border-color: #d5d3cb !important;
   }
+
+  .markdown-body h1 { font-size: 1.75em !important; }
+  .markdown-body h2 { font-size: 1.38em !important; }
+  .markdown-body h3 { font-size: 1.18em !important; }
+  .markdown-body h4 { font-size: 1.05em !important; }
 }

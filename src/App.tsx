@@ -12,6 +12,7 @@ import { TableOfContents } from './components/TableOfContents';
 import { DocumentStatsBar } from './components/DocumentStatsBar';
 import { DropZoneOverlay } from './components/DropZoneOverlay';
 import { ExportModal } from './components/ExportModal';
+import { PrintSettingsModal } from './components/PrintSettingsModal';
 import { SampleFile } from './data/sampleFiles';
 import { PERSIAN_FONTS, ENGLISH_FONTS, FontOption } from './data/fonts';
 import { getStoredCustomFonts } from './utils/googleFonts';
@@ -22,7 +23,13 @@ import {
   isRTL,
   markdownToPlainText,
 } from './utils/markdownParser';
-import { exportAsText, printDocument, copyContent } from './utils/exportUtils';
+import { exportAsText, copyContent } from './utils/exportUtils';
+import {
+  PrintSettings,
+  loadPrintSettings,
+  savePrintSettings,
+  applyDynamicPrintCss,
+} from './utils/printSettings';
 
 const SETTINGS_STORAGE_KEY = 'md_viewer_settings_v1';
 const WORKSPACE_STORAGE_KEY = 'md_viewer_workspace_v1';
@@ -205,6 +212,8 @@ export default function App() {
   const [zoomLevel, setZoomLevel] = useState<number>(initialSettings.zoomLevel);
   const [isTocOpen, setIsTocOpen] = useState<boolean>(false);
   const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
+  const [isPrintModalOpen, setIsPrintModalOpen] = useState<boolean>(false);
+  const [printSettings, setPrintSettings] = useState<PrintSettings>(() => loadPrintSettings());
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [activeHeadingId, setActiveHeadingId] = useState<string>('');
   const [toast, setToast] = useState<ToastMessage | null>(null);
@@ -293,11 +302,17 @@ export default function App() {
     return openFiles.find((f) => f.id === activeFileId) || openFiles[0];
   }, [openFiles, activeFileId]);
 
-  // Only compute activeRenderedHtml when ExportModal is open (eliminates double parsing on every keystroke)
+  // Only compute activeRenderedHtml when ExportModal or PrintSettingsModal is open
   const activeRenderedHtml = useMemo(() => {
-    if (!isExportModalOpen || !activeFile) return '';
+    if ((!isExportModalOpen && !isPrintModalOpen) || !activeFile) return '';
     return renderMarkdown(activeFile.content);
-  }, [isExportModalOpen, activeFile]);
+  }, [isExportModalOpen, isPrintModalOpen, activeFile]);
+
+  // Persist print settings & keep dynamic @page CSS synced even for browser-menu print
+  useEffect(() => {
+    savePrintSettings(printSettings);
+    applyDynamicPrintCss(printSettings, activeFile?.name || '');
+  }, [printSettings, activeFile?.name]);
 
   const headings = useMemo(() => {
     return activeFile ? extractHeadings(activeFile.content) : [];
@@ -654,7 +669,7 @@ export default function App() {
       const key = e.key.toLowerCase();
       if (key === 'p') {
         e.preventDefault();
-        if (openFiles.length > 0) printDocument();
+        if (openFiles.length > 0) setIsPrintModalOpen(true);
       } else if (key === 's' && e.shiftKey) {
         e.preventDefault();
         if (openFiles.length > 0) setIsExportModalOpen(true);
@@ -734,7 +749,7 @@ export default function App() {
 
   const handleQuickPrintPdf = () => {
     if (!activeFile) return;
-    printDocument();
+    setIsPrintModalOpen(true);
   };
 
   const handleQuickSaveText = () => {
@@ -953,7 +968,25 @@ export default function App() {
           isRtl={isActiveRtlEffective}
           selectedPersianFont={selectedPersianFont}
           selectedEnglishFont={selectedEnglishFont}
+          printSettings={printSettings}
+          onOpenPrintSettings={() => setIsPrintModalOpen(true)}
           onMarkSaved={() => handleMarkSaved(activeFile.id)}
+        />
+      )}
+
+      {/* Print & PDF Customization Modal */}
+      {activeFile && (
+        <PrintSettingsModal
+          isOpen={isPrintModalOpen}
+          onClose={() => setIsPrintModalOpen(false)}
+          settings={printSettings}
+          onChangeSettings={setPrintSettings}
+          renderedHtml={activeRenderedHtml}
+          fileName={activeFile.name}
+          theme={theme}
+          isRtl={isActiveRtlEffective}
+          selectedPersianFont={selectedPersianFont}
+          selectedEnglishFont={selectedEnglishFont}
         />
       )}
     </div>

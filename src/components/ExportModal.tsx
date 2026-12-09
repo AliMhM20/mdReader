@@ -12,15 +12,16 @@ import {
   AlertCircle,
   Loader2,
   BookOpen,
+  SlidersHorizontal,
 } from 'lucide-react';
 import {
   exportAsText,
   exportAsMarkdown,
   exportAsHtml,
   exportAsPdfFromHtml,
-  printDocument,
   copyContent,
 } from '../utils/exportUtils';
+import { executeCustomizedPrint, PrintSettings, DEFAULT_PRINT_SETTINGS } from '../utils/printSettings';
 import { markdownToPlainText } from '../utils/markdownParser';
 import { FontOption } from '../data/fonts';
 
@@ -34,6 +35,8 @@ interface ExportModalProps {
   isRtl: boolean;
   selectedPersianFont: FontOption;
   selectedEnglishFont: FontOption;
+  printSettings?: PrintSettings;
+  onOpenPrintSettings?: () => void;
   onMarkSaved?: () => void;
 }
 
@@ -47,6 +50,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   isRtl,
   selectedPersianFont,
   selectedEnglishFont,
+  printSettings = DEFAULT_PRINT_SETTINGS,
+  onOpenPrintSettings,
   onMarkSaved,
 }) => {
   const [isExportingPdf, setIsExportingPdf] = useState(false);
@@ -104,6 +109,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         isRtl,
         persianFontFamily: selectedPersianFont.family,
         englishFontFamily: selectedEnglishFont.family,
+        printSettings,
         onProgress: (status) => setPdfProgress(status),
       });
       setIsExportingPdf(false);
@@ -119,8 +125,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
   const handlePrintToPdf = () => {
     onClose();
+    if (onOpenPrintSettings) {
+      onOpenPrintSettings();
+      return;
+    }
     setTimeout(() => {
-      printDocument();
+      executeCustomizedPrint(printSettings, fileName);
     }, 50);
   };
 
@@ -229,9 +239,26 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
           {/* Section: PDF Exports */}
           <div>
-            <h3 className="text-[11px] font-bold uppercase tracking-wider opacity-60 mb-2">
-              خروجی PDF (سند نهایی)
-            </h3>
+            <div className="flex items-center justify-between mb-2">
+              <h3 className="text-[11px] font-bold uppercase tracking-wider opacity-60">
+                خروجی PDF (سند نهایی)
+              </h3>
+              {onOpenPrintSettings && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenPrintSettings();
+                  }}
+                  className={`flex items-center gap-1 text-[11px] font-medium hover:underline ${
+                    isDark ? 'text-[#c67d58]' : 'text-[#8f4b2d]'
+                  }`}
+                >
+                  <SlidersHorizontal className="w-3 h-3" />
+                  <span>تنظیم حاشیه و صفحه‌بندی...</span>
+                </button>
+              )}
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <button
                 onClick={handlePrintToPdf}
