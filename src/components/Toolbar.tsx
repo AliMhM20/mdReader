@@ -17,6 +17,7 @@ import {
   AlignLeft,
   ChevronDown,
   FilePlus2,
+  Save,
 } from 'lucide-react';
 import { SAMPLE_FILES, SampleFile } from '../data/sampleFiles';
 import { FontSelector } from './FontSelector';
@@ -39,6 +40,8 @@ interface ToolbarProps {
   onNewBlankFile: () => void;
   onSelectSample: (sample: SampleFile) => void;
   onOpenExportModal: () => void;
+  onSaveFile?: () => void;
+  hasUnsavedChanges?: boolean;
   onQuickPrintPdf: () => void;
   onQuickSaveText: () => void;
   hasActiveFile: boolean;
@@ -67,6 +70,8 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   onNewBlankFile,
   onSelectSample,
   onOpenExportModal,
+  onSaveFile,
+  hasUnsavedChanges = false,
   onQuickPrintPdf,
   onQuickSaveText,
   hasActiveFile,
@@ -311,8 +316,36 @@ export const Toolbar: React.FC<ToolbarProps> = ({
         </button>
       </div>
 
-      {/* Group 3: Primary Exports (PDF & Text) */}
+      {/* Group 3: Save & Primary Exports */}
       <div className="flex items-center gap-1.5 flex-wrap">
+        {onSaveFile && (
+          <button
+            type="button"
+            onClick={onSaveFile}
+            disabled={!hasActiveFile}
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded border transition-colors font-medium disabled:opacity-45 ${
+              hasUnsavedChanges && hasActiveFile
+                ? isDark
+                  ? 'bg-[#2a231f] hover:bg-[#352b25] text-[#f4d7c7] border-[#c67d58]/70'
+                  : 'bg-[#f4eae2] hover:bg-[#eadbce] text-[#6d351e] border-[#8f4b2d]/60'
+                : isDark
+                ? 'bg-[#21262d] hover:bg-[#2b313a] text-[#edece6] border-[#363d47]'
+                : 'bg-[#e5e1d4] hover:bg-[#dbd6c6] text-[#202226] border-[#cec9b8]'
+            }`}
+            title="ذخیره سند (Ctrl+S)"
+            aria-label="ذخیره سند"
+          >
+            <Save className={`w-3.5 h-3.5 ${hasUnsavedChanges && hasActiveFile ? (isDark ? 'text-[#c67d58]' : 'text-[#8f4b2d]') : 'opacity-80'}`} />
+            <span className="font-semibold hidden sm:inline">ذخیره</span>
+            {hasUnsavedChanges && hasActiveFile && (
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${isDark ? 'bg-[#c67d58]' : 'bg-[#8f4b2d]'}`}
+                aria-hidden="true"
+              />
+            )}
+          </button>
+        )}
+
         <button
           onClick={onQuickPrintPdf}
           disabled={!hasActiveFile}
@@ -351,7 +384,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               ? 'bg-[#1b1e22] hover:bg-[#242930] text-[#c7c5bc] border-[#2e343e]'
               : 'bg-[#edeae0] hover:bg-[#e4e0d4] text-[#34373d] border-[#d8d3c5]'
           }`}
-          title="پنجره کامل ذخیره و خروجی (Ctrl+S)"
+          title="ذخیره با نام جدید و خروجی‌ها (Ctrl+Shift+S)"
           aria-label="خروجی و ذخیره"
         >
           <FileDown className="w-3.5 h-3.5 opacity-80" />

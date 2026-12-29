@@ -192,12 +192,34 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   };
 
   const handleTextareaKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    const mod = e.ctrlKey || e.metaKey;
+
     // Ctrl+F -> open local search bar
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+    if (mod && e.key.toLowerCase() === 'f') {
       e.preventDefault();
       setIsSearchOpen(true);
       setTimeout(() => searchInputRef.current?.focus(), 0);
       return;
+    }
+
+    // Standard Markdown Editor Shortcuts: Ctrl+B (Bold), Ctrl+I (Italic), Ctrl+K (Link)
+    if (mod && !e.shiftKey && !e.altKey) {
+      const k = e.key.toLowerCase();
+      if (k === 'b') {
+        e.preventDefault();
+        insertSyntax('**', '**', 'متن پررنگ');
+        return;
+      }
+      if (k === 'i') {
+        e.preventDefault();
+        insertSyntax('*', '*', 'متن مورب');
+        return;
+      }
+      if (k === 'k') {
+        e.preventDefault();
+        insertSyntax('', '', '', { isLink: true });
+        return;
+      }
     }
 
     if (e.key === 'Escape' && isSearchOpen) {
@@ -205,6 +227,59 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
       setIsSearchOpen(false);
       textareaRef.current?.focus();
       return;
+    }
+
+    // Smart Enter list continuation (VS Code / Obsidian / Typora style)
+    if (e.key === 'Enter' && !mod && !e.altKey && !e.shiftKey) {
+      const textarea = textareaRef.current;
+      if (textarea && textarea.selectionStart === textarea.selectionEnd) {
+        const pos = textarea.selectionStart;
+        const lineStart = textarea.value.lastIndexOf('\n', pos - 1) + 1;
+        const currentLine = textarea.value.slice(lineStart, pos);
+
+        // Task list: - [ ] or - [x]
+        const taskMatch = currentLine.match(/^(\s*)([-*+]) \[([ xX])\] (.*)$/);
+        if (taskMatch) {
+          e.preventDefault();
+          const [, indent, bullet, , content] = taskMatch;
+          if (!content.trim()) {
+            applyEditPreservingUndo(lineStart, pos, '', lineStart, lineStart);
+          } else {
+            const insert = `\n${indent}${bullet} [ ] `;
+            applyEditPreservingUndo(pos, pos, insert, pos + insert.length, pos + insert.length);
+          }
+          return;
+        }
+
+        // Unordered list: - , * , +
+        const ulMatch = currentLine.match(/^(\s*)([-*+]) (.*)$/);
+        if (ulMatch) {
+          e.preventDefault();
+          const [, indent, bullet, content] = ulMatch;
+          if (!content.trim()) {
+            applyEditPreservingUndo(lineStart, pos, '', lineStart, lineStart);
+          } else {
+            const insert = `\n${indent}${bullet} `;
+            applyEditPreservingUndo(pos, pos, insert, pos + insert.length, pos + insert.length);
+          }
+          return;
+        }
+
+        // Ordered list: 1. , 2. , ...
+        const olMatch = currentLine.match(/^(\s*)(\d+)([.)]) (.*)$/);
+        if (olMatch) {
+          e.preventDefault();
+          const [, indent, numStr, sep, content] = olMatch;
+          if (!content.trim()) {
+            applyEditPreservingUndo(lineStart, pos, '', lineStart, lineStart);
+          } else {
+            const nextNum = parseInt(numStr, 10) + 1;
+            const insert = `\n${indent}${nextNum}${sep} `;
+            applyEditPreservingUndo(pos, pos, insert, pos + insert.length, pos + insert.length);
+          }
+          return;
+        }
+      }
     }
 
     // Tab / Shift+Tab indentation
@@ -284,11 +359,11 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
     >
       {/* Editor mini-toolbar */}
       <div
-        className={`px-2.5 py-1.5 border-b flex flex-wrap items-center justify-between gap-1 shrink-0 select-none ${
+        className={`px-2.5 py-1.5 border-b flex items-center justify-between gap-2 shrink-0 select-none ${
           isDark ? 'bg-[#181a1d] border-[#25282f]' : 'bg-[#f4f2ea] border-[#dedacf]'
         }`}
       >
-        <div className="flex flex-wrap items-center gap-0.5">
+        <div className="flex items-center gap-0.5 overflow-x-auto no-scrollbar min-w-0 flex-1">
           <button
             type="button"
             onClick={() => insertSyntax('# ', '', 'تیتر اصلی', { block: true })}
@@ -431,7 +506,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
             setIsSearchOpen((prev) => !prev);
             setTimeout(() => searchInputRef.current?.focus(), 0);
           }}
-          className={`p-1 rounded transition-colors flex items-center gap-1 text-[11px] ${
+          className={`p-1 rounded transition-colors flex items-center gap-1 text-[11px] shrink-0 ${
             isSearchOpen
               ? isDark
                 ? 'bg-[#252a32] text-[#c67d58]'

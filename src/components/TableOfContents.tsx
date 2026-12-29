@@ -44,7 +44,7 @@ export const TableOfContents: React.FC<TableOfContentsProps> = ({
       />
 
       <aside
-        className={`no-print fixed md:static inset-y-0 right-0 w-72 max-w-[82vw] shrink-0 border-e flex flex-col z-40 md:z-20 h-full overflow-hidden transition-colors shadow-2xl md:shadow-none ${
+        className={`no-print fixed md:static top-10 bottom-0 md:inset-y-0 right-0 w-72 max-w-[82vw] shrink-0 border-e flex flex-col z-40 md:z-20 md:h-full overflow-hidden transition-colors shadow-2xl md:shadow-none ${
           isDark
             ? 'bg-[#17191d] border-[#25282f] text-[#c7c5bc]'
             : 'bg-[#f4f2ea] border-[#dedacf] text-[#34373d]'
@@ -107,7 +107,7 @@ export const TableOfContents: React.FC<TableOfContentsProps> = ({
                   }`}
                 >
                   <Hash className="w-3 h-3 opacity-40 mt-0.5 shrink-0" />
-                  <span className="truncate leading-relaxed">{heading.text}</span>
+                  <span className="truncate leading-relaxed" dir="auto">{heading.text}</span>
                 </button>
               );
             })

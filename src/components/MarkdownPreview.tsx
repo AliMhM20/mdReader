@@ -11,6 +11,7 @@ interface MarkdownPreviewProps {
   scrollContainerRef?: React.RefObject<HTMLDivElement | null>;
   selectedPersianFont: FontOption;
   selectedEnglishFont: FontOption;
+  isMultiPane?: boolean;
   syncScrollRatio?: number | null;
   onScrollRatioChange?: (ratio: number) => void;
   onActiveHeadingChange?: (id: string) => void;
@@ -25,6 +26,7 @@ export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({
   scrollContainerRef,
   selectedPersianFont,
   selectedEnglishFont,
+  isMultiPane = false,
   syncScrollRatio,
   onScrollRatioChange,
   onActiveHeadingChange,
@@ -155,7 +157,9 @@ export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({
     <div
       ref={setScrollNode}
       onScroll={handleScroll}
-      className={`print-scroll-container w-full h-full overflow-y-auto px-4 py-8 md:px-12 flex justify-center items-start transition-colors ${
+      className={`print-scroll-container w-full h-full overflow-y-auto flex justify-center items-start transition-colors ${
+        isMultiPane ? 'px-2 py-3 sm:px-3 sm:py-4' : 'px-3 py-5 sm:px-6 md:px-10 md:py-8'
+      } ${
         isDark ? 'bg-[#121417]' : 'bg-[#f0eee6]'
       }`}
       data-testid="preview-scroll-container"
@@ -166,7 +170,9 @@ export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({
           fontSize: `${zoomLevel / 100}rem`,
           fontFamily: activeFontFamily,
         }}
-        className={`print-area max-w-4xl w-full h-auto min-h-0 rounded-xl p-8 sm:p-12 md:p-16 mb-12 transition-all border ${
+        className={`print-area max-w-4xl w-full h-auto min-h-0 rounded-xl mb-12 transition-all border ${
+          isMultiPane ? 'p-4 sm:p-6' : 'p-5 sm:p-10 md:p-14'
+        } ${
           isDark
             ? 'bg-[#191c21] text-[#edece6] border-[#292e37] shadow-lg'
             : 'bg-[#ffffff] text-[#1e2022] border-[#dedacf] shadow-md'

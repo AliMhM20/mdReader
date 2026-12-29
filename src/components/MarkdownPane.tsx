@@ -4,12 +4,13 @@ import { MarkdownPreview } from './MarkdownPreview';
 import { MarkdownEditor } from './MarkdownEditor';
 import { ViewMode, ThemeMode, DirectionMode } from './Toolbar';
 import { FontOption } from '../data/fonts';
-import { renderMarkdown, isRTL } from '../utils/markdownParser';
+import { renderMarkdown, isRTL, calculateStats } from '../utils/markdownParser';
 
 export interface OpenDocument {
   id: string;
   name: string;
   content: string;
+  filePath?: string;
   isModified?: boolean;
 }
 
@@ -86,8 +87,7 @@ export const MarkdownPane: React.FC<MarkdownPaneProps> = ({
   }, [directionMode, file.content]);
 
   const wordCount = useMemo(() => {
-    const trimmed = file.content.trim();
-    return trimmed ? trimmed.split(/\s+/).length : 0;
+    return calculateStats(file.content).words;
   }, [file.content]);
 
   const showEditor = viewMode === 'raw' || viewMode === 'split';
@@ -145,8 +145,8 @@ export const MarkdownPane: React.FC<MarkdownPaneProps> = ({
                 className={`text-xs font-semibold bg-transparent border-0 focus:outline-none cursor-pointer pr-1 pl-4 truncate max-w-[170px] ${
                   isDark ? 'text-[#edece6]' : 'text-[#1e2022]'
                 }`}
-                title="تغییر فایل در این ستون"
-                dir="ltr"
+                title={file.filePath || 'تغییر فایل در این ستون'}
+                dir="auto"
               >
                 {allFiles.map((f) => (
                   <option
@@ -222,6 +222,7 @@ export const MarkdownPane: React.FC<MarkdownPaneProps> = ({
               scrollContainerRef={scrollContainerRef}
               selectedPersianFont={selectedPersianFont}
               selectedEnglishFont={selectedEnglishFont}
+              isMultiPane={isMultiPane}
               syncScrollRatio={viewMode === 'split' ? previewSyncRatio : null}
               onScrollRatioChange={
                 viewMode === 'split' ? (ratio) => setEditorSyncRatio(ratio) : undefined

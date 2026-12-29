@@ -5,6 +5,7 @@ import { FontOption } from '../data/fonts';
 
 interface WelcomeDropZoneProps {
   onOpenFiles: (files: File[]) => void;
+  onOpenFilePicker?: () => void;
   onSelectSample: (sample: SampleFile) => void;
   onNewBlankFile: () => void;
   theme: 'dark' | 'light';
@@ -14,6 +15,7 @@ interface WelcomeDropZoneProps {
 
 export const WelcomeDropZone: React.FC<WelcomeDropZoneProps> = ({
   onOpenFiles,
+  onOpenFilePicker,
   onSelectSample,
   onNewBlankFile,
   theme,
@@ -62,7 +64,7 @@ export const WelcomeDropZone: React.FC<WelcomeDropZoneProps> = ({
 
   return (
     <div
-      className={`w-full h-full flex flex-col items-center justify-center p-6 sm:p-12 overflow-y-auto transition-colors select-none ${
+      className={`w-full h-full flex flex-col items-center p-4 sm:p-10 overflow-y-auto transition-colors select-none ${
         isDark ? 'bg-[#121417] text-[#edece6]' : 'bg-[#f0eee6] text-[#1e2022]'
       }`}
       style={{ fontFamily: selectedPersianFont.family }}
@@ -77,13 +79,14 @@ export const WelcomeDropZone: React.FC<WelcomeDropZoneProps> = ({
         onChange={handleFileChange}
       />
 
+      <div className="w-full max-w-2xl my-auto flex flex-col items-center">
       {/* Main Drag & Drop Zone */}
       <div
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
-        onClick={() => fileInputRef.current?.click()}
-        className={`w-full max-w-2xl border-2 border-dashed rounded-2xl p-8 sm:p-12 flex flex-col items-center justify-center text-center cursor-pointer transition-all duration-200 group ${
+        onClick={() => (onOpenFilePicker ? onOpenFilePicker() : fileInputRef.current?.click())}
+        className={`w-full border-2 border-dashed rounded-2xl p-6 sm:p-12 flex flex-col items-center justify-center text-center cursor-pointer transition-all duration-200 group ${
           isHovering
             ? isDark
               ? 'border-[#c67d58] bg-[#1e2229] shadow-2xl scale-[1.01]'
@@ -119,7 +122,11 @@ export const WelcomeDropZone: React.FC<WelcomeDropZoneProps> = ({
           type="button"
           onClick={(e) => {
             e.stopPropagation();
-            fileInputRef.current?.click();
+            if (onOpenFilePicker) {
+              onOpenFilePicker();
+            } else {
+              fileInputRef.current?.click();
+            }
           }}
           className={`px-6 py-2.5 rounded-lg font-medium text-sm transition-all shadow-sm flex items-center gap-2 ${
             isDark
@@ -160,25 +167,26 @@ export const WelcomeDropZone: React.FC<WelcomeDropZoneProps> = ({
           <span>ایجاد سند خالی</span>
         </button>
       </div>
+      </div>
 
       {/* Guide Selection Modal */}
       {showGuideModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs"
           onClick={() => setShowGuideModal(false)}
           role="dialog"
           aria-modal="true"
           aria-labelledby="guide-modal-title"
         >
           <div
-            className={`w-full max-w-lg rounded-2xl p-6 border shadow-2xl transition-all ${
+            className={`w-full max-w-lg max-h-[90vh] rounded-2xl p-4 sm:p-6 border shadow-2xl transition-all flex flex-col overflow-hidden ${
               isDark
                 ? 'bg-[#181a1f] border-[#2f3542] text-[#edece6]'
                 : 'bg-white border-[#dedacf] text-[#1e2022]'
             }`}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between pb-4 border-b mb-4">
+            <div className="flex items-center justify-between pb-3 border-b border-current/15 mb-3 shrink-0">
               <div className="flex items-center gap-2">
                 <BookOpen className={`w-5 h-5 ${isDark ? 'text-[#c67d58]' : 'text-[#8f4b2d]'}`} />
                 <h3 id="guide-modal-title" className="font-bold text-base">
@@ -186,6 +194,7 @@ export const WelcomeDropZone: React.FC<WelcomeDropZoneProps> = ({
                 </h3>
               </div>
               <button
+                type="button"
                 onClick={() => setShowGuideModal(false)}
                 className="w-7 h-7 rounded-lg flex items-center justify-center opacity-60 hover:opacity-100 transition-opacity"
                 aria-label="بستن"
@@ -194,11 +203,11 @@ export const WelcomeDropZone: React.FC<WelcomeDropZoneProps> = ({
               </button>
             </div>
 
-            <p className="text-xs opacity-70 mb-4 leading-relaxed">
-              برای آشنایی با نحوه نگارش مارک‌داون یا بررسی قابلیت‌های برنامه، یکی از فایل‌های نمونه زیر را انتخاب کنید:
-            </p>
+            <div className="flex-1 min-h-0 overflow-y-auto space-y-3">
+              <p className="text-xs opacity-70 mb-2 leading-relaxed">
+                برای آشنایی با نحوه نگارش مارک‌داون یا بررسی قابلیت‌های برنامه، یکی از فایل‌های نمونه زیر را انتخاب کنید:
+              </p>
 
-            <div className="space-y-3">
               {SAMPLE_FILES.map((sample) => (
                 <button
                   key={sample.id}
@@ -206,13 +215,13 @@ export const WelcomeDropZone: React.FC<WelcomeDropZoneProps> = ({
                     onSelectSample(sample);
                     setShowGuideModal(false);
                   }}
-                  className={`w-full p-4 rounded-xl border text-right transition-all flex items-center justify-between group ${
+                  className={`w-full p-3.5 sm:p-4 rounded-xl border text-right transition-all flex items-center justify-between group ${
                     isDark
                       ? 'bg-[#1e2229] hover:bg-[#252b34] border-[#2b313d] hover:border-[#c67d58]/60'
                       : 'bg-[#faf8f4] hover:bg-[#f3efe6] border-[#e2ded2] hover:border-[#8f4b2d]/60'
                   }`}
                 >
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
                     <div
                       className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
                         isDark ? 'bg-[#282f3c] text-[#c67d58]' : 'bg-[#e9e3d5] text-[#8f4b2d]'
@@ -220,9 +229,9 @@ export const WelcomeDropZone: React.FC<WelcomeDropZoneProps> = ({
                     >
                       <FileCode className="w-5 h-5" />
                     </div>
-                    <div>
-                      <div className="font-bold text-sm mb-0.5">{sample.name}</div>
-                      <div className="text-xs opacity-65 line-clamp-1">{sample.description}</div>
+                    <div className="min-w-0">
+                      <div className="font-bold text-sm mb-0.5 truncate" dir="auto">{sample.name}</div>
+                      <div className="text-xs opacity-65 line-clamp-1" dir="auto">{sample.description}</div>
                     </div>
                   </div>
                   <ArrowRight className="w-4 h-4 opacity-40 group-hover:opacity-100 transform -scale-x-100 transition-all group-hover:-translate-x-1 shrink-0" />
@@ -230,8 +239,9 @@ export const WelcomeDropZone: React.FC<WelcomeDropZoneProps> = ({
               ))}
             </div>
 
-            <div className="mt-6 flex justify-end">
+            <div className="mt-4 pt-3 border-t border-current/10 flex justify-end shrink-0">
               <button
+                type="button"
                 onClick={() => setShowGuideModal(false)}
                 className={`px-4 py-2 rounded-lg text-xs font-medium border ${
                   isDark

@@ -2,12 +2,9 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   X,
   Printer,
-  Download,
   RotateCcw,
   FileText,
   SlidersHorizontal,
-  Loader2,
-  AlertCircle,
   Maximize2,
   Minimize2,
   ZoomIn,
@@ -22,7 +19,6 @@ import {
   MarginPreset,
   executeCustomizedPrint,
 } from '../utils/printSettings';
-import { exportAsPdfFromHtml } from '../utils/exportUtils';
 import { getPaperDimensionsPx, paginateHtmlForPreview } from '../utils/printPagination';
 import { FontOption } from '../data/fonts';
 
@@ -51,10 +47,6 @@ export const PrintSettingsModal: React.FC<PrintSettingsModalProps> = ({
   selectedPersianFont,
   selectedEnglishFont,
 }) => {
-  const [isExportingPdf, setIsExportingPdf] = useState(false);
-  const [pdfProgress, setPdfProgress] = useState('');
-  const [pdfError, setPdfError] = useState<string | null>(null);
-
   const [isFullscreenPreview, setIsFullscreenPreview] = useState(false);
   const [fullscreenZoom, setFullscreenZoom] = useState<number>(1);
   const [pagesHtml, setPagesHtml] = useState<string[]>([]);
@@ -78,7 +70,7 @@ export const PrintSettingsModal: React.FC<PrintSettingsModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !isExportingPdf) {
+      if (e.key === 'Escape') {
         if (isFullscreenPreview) {
           setIsFullscreenPreview(false);
         } else {
@@ -88,7 +80,7 @@ export const PrintSettingsModal: React.FC<PrintSettingsModalProps> = ({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, isExportingPdf, isFullscreenPreview, onClose]);
+  }, [isOpen, isFullscreenPreview, onClose]);
 
   // Reset fullscreen when modal closes
   useEffect(() => {
@@ -189,30 +181,6 @@ export const PrintSettingsModal: React.FC<PrintSettingsModalProps> = ({
     setTimeout(() => {
       executeCustomizedPrint(settings, fileName);
     }, 60);
-  };
-
-  const handleDirectPdfNow = async () => {
-    try {
-      setPdfError(null);
-      setIsExportingPdf(true);
-      await exportAsPdfFromHtml({
-        htmlContent: renderedHtml,
-        filename: `${cleanTitle}.pdf`,
-        isRtl,
-        persianFontFamily: selectedPersianFont.family,
-        englishFontFamily: selectedEnglishFont.family,
-        printSettings: settings,
-        onProgress: (status) => setPdfProgress(status),
-      });
-      setIsExportingPdf(false);
-      setPdfProgress('');
-      onClose();
-    } catch (err) {
-      console.error(err);
-      setIsExportingPdf(false);
-      setPdfProgress('');
-      setPdfError('خطا در تولید فایل PDF. لطفاً از گزینه چاپ ویندوز استفاده کنید.');
-    }
   };
 
   const renderPageSheets = (scale: number, isInteractiveFullscreen: boolean) => {
@@ -348,7 +316,7 @@ export const PrintSettingsModal: React.FC<PrintSettingsModalProps> = ({
           isDark ? 'bg-black/75' : 'bg-black/40'
         }`}
         onClick={() => {
-          if (!isExportingPdf && !isFullscreenPreview) onClose();
+          if (!isFullscreenPreview) onClose();
         }}
         role="dialog"
         aria-modal="true"
@@ -383,7 +351,7 @@ export const PrintSettingsModal: React.FC<PrintSettingsModalProps> = ({
                 <h2 id="print-settings-modal-title" className="font-bold text-sm">
                   تنظیمات چاپ و صفحه‌بندی PDF
                 </h2>
-                <p className="text-[11px] opacity-70 truncate max-w-[260px] sm:max-w-md" dir="ltr">
+                <p className="text-[11px] opacity-70 truncate max-w-[240px] sm:max-w-md" dir="auto">
                   {fileName}
                 </p>
               </div>
@@ -407,8 +375,7 @@ export const PrintSettingsModal: React.FC<PrintSettingsModalProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                disabled={isExportingPdf}
-                className={`p-1.5 rounded opacity-70 hover:opacity-100 transition-colors disabled:opacity-40 ${
+                className={`p-1.5 rounded opacity-70 hover:opacity-100 transition-colors ${
                   isDark ? 'hover:bg-[#252a30]' : 'hover:bg-[#e4e0d4]'
                 }`}
                 aria-label="بستن"
@@ -418,22 +385,10 @@ export const PrintSettingsModal: React.FC<PrintSettingsModalProps> = ({
             </div>
           </div>
 
-          {/* Body: Controls + Big Multi-Page Live Preview */}
-          <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
+          {/* Body: Controls + Big Multi-Page Live Preview (scrollable on mobile/landscape, split on lg+) */}
+          <div className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-12 overflow-y-auto lg:overflow-hidden">
             {/* Controls Column */}
-            <div className="lg:col-span-5 overflow-y-auto p-4 sm:p-5 space-y-4 text-xs border-b lg:border-b-0 lg:border-e border-current/10">
-              {pdfError && (
-                <div
-                  className={`p-2.5 border rounded flex items-center gap-2 ${
-                    isDark
-                      ? 'bg-[#2a1717] border-[#5e2727] text-[#fca5a5]'
-                      : 'bg-[#fee2e2] border-[#fca5a5] text-[#991b1b]'
-                  }`}
-                >
-                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                  <span>{pdfError}</span>
-                </div>
-              )}
+            <div className="lg:col-span-5 lg:overflow-y-auto p-4 sm:p-5 space-y-4 text-xs border-b lg:border-b-0 lg:border-e border-current/10 shrink-0 lg:shrink">
 
               {/* Paper Size & Orientation */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -705,7 +660,7 @@ export const PrintSettingsModal: React.FC<PrintSettingsModalProps> = ({
 
             {/* Live Multi-Page Preview Column */}
             <div
-              className={`lg:col-span-7 flex flex-col min-h-[320px] overflow-hidden ${
+              className={`lg:col-span-7 flex flex-col min-h-[260px] lg:min-h-0 lg:overflow-hidden ${
                 isDark ? 'bg-[#121417]' : 'bg-[#ebe8df]'
               }`}
             >
@@ -765,8 +720,7 @@ export const PrintSettingsModal: React.FC<PrintSettingsModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              disabled={isExportingPdf}
-              className={`px-4 py-2 rounded text-xs font-medium border transition-colors disabled:opacity-40 ${
+              className={`px-4 py-2 rounded text-xs font-medium border transition-colors ${
                 isDark
                   ? 'bg-[#22262d] hover:bg-[#2a3038] text-[#edece6] border-[#313740]'
                   : 'bg-[#e4e1d6] hover:bg-[#dad5c7] text-[#1e2022] border-[#cdc8b9]'
@@ -775,44 +729,18 @@ export const PrintSettingsModal: React.FC<PrintSettingsModalProps> = ({
               انصراف
             </button>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => void handleDirectPdfNow()}
-                disabled={isExportingPdf}
-                className={`px-4 py-2 rounded text-xs font-semibold border flex items-center gap-1.5 transition-colors disabled:opacity-50 ${
-                  isDark
-                    ? 'bg-[#1f242c] hover:bg-[#272d37] text-[#edece6] border-[#363d48]'
-                    : 'bg-white hover:bg-[#f0ede4] text-[#1e2022] border-[#cbc6b8]'
-                }`}
-              >
-                {isExportingPdf ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>{pdfProgress || 'در حال تولید PDF...'}</span>
-                  </>
-                ) : (
-                  <>
-                    <Download className="w-3.5 h-3.5" />
-                    <span>دانلود مستقیم PDF</span>
-                  </>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={handlePrintNow}
-                disabled={isExportingPdf}
-                className={`px-4 py-2 rounded text-xs font-bold flex items-center gap-1.5 transition-colors shadow-sm disabled:opacity-50 ${
-                  isDark
-                    ? 'bg-[#c67d58] hover:bg-[#b56e4a] text-[#141619]'
-                    : 'bg-[#8f4b2d] hover:bg-[#7b3e23] text-white'
-                }`}
-              >
-                <Printer className="w-3.5 h-3.5" />
-                <span>چاپ / Print to PDF ویندوز</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={handlePrintNow}
+              className={`px-4 py-2 rounded text-xs font-bold flex items-center gap-1.5 transition-colors shadow-sm ${
+                isDark
+                  ? 'bg-[#c67d58] hover:bg-[#b56e4a] text-[#141619]'
+                  : 'bg-[#8f4b2d] hover:bg-[#7b3e23] text-white'
+              }`}
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>چاپ / Print to PDF ویندوز</span>
+            </button>
           </div>
         </div>
       </div>
@@ -883,20 +811,6 @@ export const PrintSettingsModal: React.FC<PrintSettingsModalProps> = ({
                   <ZoomIn className="w-3.5 h-3.5" />
                 </button>
               </div>
-
-              <button
-                type="button"
-                onClick={() => void handleDirectPdfNow()}
-                disabled={isExportingPdf}
-                className={`px-3 py-1.5 rounded text-xs font-semibold border flex items-center gap-1.5 ${
-                  isDark
-                    ? 'bg-[#1f242c] hover:bg-[#272d37] border-[#363d48]'
-                    : 'bg-white hover:bg-[#f0ede4] border-[#cbc6b8]'
-                }`}
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">دانلود PDF</span>
-              </button>
 
               <button
                 type="button"

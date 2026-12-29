@@ -284,16 +284,50 @@ export function extractInlinePlainText(tokens?: Token[]): string {
 }
 
 /**
+ * Strip YAML frontmatter block (`---\n...\n---\n`) at the very start of a document.
+ */
+export function stripYamlFrontmatter(markdown: string): string {
+  if (!markdown) return '';
+  return markdown.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '');
+}
+
+/**
+ * Strip fenced code blocks of arbitrary length (3+ backticks or tildes).
+ */
+function stripFencedCodeBlocks(text: string): string {
+  const lines = text.split(/\r?\n/);
+  const kept: string[] = [];
+  let activeChar: string | null = null;
+  let activeLen = 0;
+
+  for (const line of lines) {
+    const fenceMatch = line.match(/^[ ]{0,3}(`{3,}|~{3,})/);
+    if (!activeChar) {
+      if (fenceMatch) {
+        activeChar = fenceMatch[1][0];
+        activeLen = fenceMatch[1].length;
+        continue;
+      }
+      kept.push(line);
+    } else if (fenceMatch && fenceMatch[1][0] === activeChar && fenceMatch[1].length >= activeLen) {
+      const rest = line.slice(fenceMatch[0].length).trim();
+      if (!rest) {
+        activeChar = null;
+        activeLen = 0;
+      }
+    }
+  }
+  return kept.join('\n');
+}
+
+/**
  * Detect if text has strong RTL (Persian / Arabic / Hebrew) characteristics,
  * ignoring fenced/inline code blocks, LaTeX formulas, URLs, frontmatter, and HTML tags.
  */
 export function isRTL(text: string): boolean {
   if (!text) return false;
 
-  const stripped = text
-    .replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '')
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/~~~[\s\S]*?~~~/g, ' ')
+  const stripped = stripFencedCodeBlocks(stripYamlFrontmatter(text))
     .replace(/\$\$[\s\S]*?\$\$/g, ' ')
     .replace(/\\\[[\s\S]*?\\\]/g, ' ')
     .replace(/\\\([\s\S]*?\\\)/g, ' ')
@@ -310,28 +344,33 @@ export function isRTL(text: string): boolean {
 }
 
 /**
- * Slugify heading text for anchor IDs
+ * Slugify heading text for anchor IDs (preserves Persian ZWNJ \u200c)
  */
 export function slugify(text: string): string {
   return text
     .toLowerCase()
     .trim()
-    .replace(/[^\w\u0590-\u05FF\u0600-\u06FF\s-]/g, '')
+    .replace(/[^\w\u0590-\u05FF\u0600-\u06FF\u200c\s-]/g, '')
     .replace(/\s+/g, '-')
     .replace(/-+/g, '-')
     .replace(/^-+|-+$/g, '');
 }
 
 /**
- * Create a deterministic, deduplicating heading ID generator
+ * Create a deterministic, collision-free heading ID generator
  */
 export function createHeadingSlugger(): (text: string, fallbackIndex: number) => string {
-  const counts = new Map<string, number>();
+  const used = new Set<string>();
   return (text: string, fallbackIndex: number) => {
     const base = slugify(text) || `heading-${fallbackIndex}`;
-    const seen = counts.get(base) ?? 0;
-    counts.set(base, seen + 1);
-    return seen === 0 ? base : `${base}-${seen + 1}`;
+    let candidate = base;
+    let suffix = 2;
+    while (used.has(candidate)) {
+      candidate = `${base}-${suffix}`;
+      suffix += 1;
+    }
+    used.add(candidate);
+    return candidate;
   };
 }
 
@@ -357,7 +396,7 @@ function collectHeadingTokens(tokens: Token[], out: Tokens.Heading[]): void {
 export function extractHeadings(markdown: string): HeadingItem[] {
   if (!markdown) return [];
 
-  const tokens = baseMarked.lexer(markdown);
+  const tokens = baseMarked.lexer(stripYamlFrontmatter(markdown));
   const headingTokens: Tokens.Heading[] = [];
   collectHeadingTokens(tokens, headingTokens);
 
@@ -389,7 +428,10 @@ export function calculateStats(text: string, headingsCount: number = 0): Reading
   }
 
   const plainText = markdownToPlainText(text);
-  const wordsArray = plainText.trim().split(/\s+/).filter(Boolean);
+  const wordsArray = plainText
+    .trim()
+    .split(/\s+/)
+    .filter((w) => w && !/^-{3,}$/.test(w));
   const words = wordsArray.length;
   const characters = text.length;
   const charactersWithoutSpaces = text.replace(/\s/g, '').length;
@@ -446,7 +488,9 @@ function tokensToPlainText(tokens: Token[], listIndent: number = 0): string {
       case 'blockquote': {
         const bq = token as Tokens.Blockquote;
         if (bq.tokens) {
-          const inner = tokensToPlainText(bq.tokens, listIndent).trim();
+          const inner = tokensToPlainText(bq.tokens, listIndent)
+            .replace(/^\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*/i, '')
+            .trim();
           if (inner) parts.push(inner);
         }
         break;
@@ -546,7 +590,7 @@ function tokensToPlainText(tokens: Token[], listIndent: number = 0): string {
  */
 export function markdownToPlainText(markdown: string): string {
   if (!markdown) return '';
-  const tokens = baseMarked.lexer(markdown);
+  const tokens = baseMarked.lexer(stripYamlFrontmatter(markdown));
   return tokensToPlainText(tokens).replace(/\n{3,}/g, '\n\n').trim();
 }
 
@@ -618,29 +662,15 @@ export function renderMarkdown(markdown: string, customSanitizer?: SanitizerLike
           const calloutType = rawMatch[1].toLowerCase();
           const title = rawMatch[2]?.trim() || CALLOUT_LABELS[calloutType] || rawMatch[1];
 
-          // Strip the leading `[!TYPE]` marker line from first paragraph tokens
+          // Strip the entire first callout header line `[!TYPE] optional title` cleanly across all inline tokens
           const remainingTokens: Token[] = [...tokens];
-          const firstParaTokens: Token[] = firstPara.tokens ? [...firstPara.tokens] : [];
-          if (firstParaTokens.length > 0 && firstParaTokens[0].type === 'text') {
-            const firstText = firstParaTokens[0] as Tokens.Text;
-            const cleanedText = (firstText.text || '').replace(
-              /^\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][^\r\n]*(?:\r?\n)?/i,
-              ''
-            );
-            if (cleanedText) {
-              const cleanedInline = baseMarked.Lexer.lexInline(cleanedText, baseMarked.defaults);
-              firstParaTokens.splice(0, 1, ...cleanedInline);
-            } else {
-              firstParaTokens.shift();
-              const nextTok: Token | undefined = firstParaTokens[0];
-              if (nextTok && nextTok.type === 'br') {
-                firstParaTokens.shift();
-              }
-            }
-          }
+          const newlineIdx = firstPara.raw.search(/\r?\n/);
+          const bodyLineRaw =
+            newlineIdx >= 0 ? firstPara.raw.slice(newlineIdx).replace(/^\r?\n/, '') : '';
 
-          if (firstParaTokens.length > 0) {
-            remainingTokens[0] = { ...firstPara, tokens: firstParaTokens };
+          if (bodyLineRaw.trim()) {
+            const bodyParaTokens = baseMarked.lexer(bodyLineRaw);
+            remainingTokens.splice(0, 1, ...bodyParaTokens);
           } else {
             remainingTokens.shift();
           }
@@ -664,8 +694,8 @@ export function renderMarkdown(markdown: string, customSanitizer?: SanitizerLike
 
       const safeHref = escapeHtml(href);
       const titleAttr = title ? ` title="${escapeHtml(title)}"` : '';
-      const isExternal = /^(https?:|mailto:|tel:)/i.test(href.trim());
-      const targetAttrs = isExternal ? ' target="_blank" rel="noopener noreferrer"' : '';
+      const isHttpExternal = /^https?:/i.test(href.trim());
+      const targetAttrs = isHttpExternal ? ' target="_blank" rel="noopener noreferrer"' : '';
 
       return `<a href="${safeHref}"${titleAttr}${targetAttrs}>${innerHtml}</a>`;
     };
@@ -677,16 +707,56 @@ export function renderMarkdown(markdown: string, customSanitizer?: SanitizerLike
     });
     instance.use(createMathMarkedExtension());
 
-    const rawHtml = instance.parse(markdown) as string;
+    const rawHtml = instance.parse(stripYamlFrontmatter(markdown)) as string;
     const sanitizer = customSanitizer || (DOMPurify as unknown as SanitizerLike);
 
     if (sanitizer && typeof sanitizer.sanitize === 'function' && sanitizer.isSupported !== false) {
-      return sanitizer.sanitize(rawHtml, {
-        ADD_ATTR: ['target', 'rel', 'id', 'class', 'dir', 'style', 'aria-hidden'],
-        FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form'],
-        FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'onfocus', 'onblur'],
-        ALLOW_UNKNOWN_PROTOCOLS: false,
-      });
+      const purifyWithHook = sanitizer as SanitizerLike & {
+        addHook?: (entry: string, cb: (node: Element, data: { attrName: string; attrValue: string; keepAttr: boolean }) => void) => void;
+        removeHook?: (entry: string) => void;
+      };
+      const hookFn = (
+        node: Element,
+        data: { attrName: string; attrValue: string; keepAttr: boolean }
+      ) => {
+        if (data.attrName !== 'style') return;
+        const inKatex = Boolean(
+          node.classList?.contains('katex') || node.closest?.('.katex, .katex-inline-wrap, .katex-display-wrap')
+        );
+        if (!inKatex) {
+          // Strip dangerous layout/redressing CSS properties from untrusted raw HTML while keeping KaTeX styles intact
+          const sanitizedStyle = data.attrValue
+            .split(';')
+            .map((decl) => decl.trim())
+            .filter((decl) => {
+              if (!decl) return false;
+              const prop = decl.split(':')[0]?.trim().toLowerCase() || '';
+              return !['position', 'z-index', 'inset', 'top', 'right', 'bottom', 'left', 'transform', 'clip-path', 'pointer-events'].includes(prop);
+            })
+            .join('; ');
+          if (!sanitizedStyle) {
+            data.keepAttr = false;
+          } else {
+            data.attrValue = sanitizedStyle;
+          }
+        }
+      };
+
+      if (typeof purifyWithHook.addHook === 'function') {
+        purifyWithHook.addHook('uponSanitizeAttribute', hookFn);
+      }
+      try {
+        return sanitizer.sanitize(rawHtml, {
+          ADD_ATTR: ['target', 'rel', 'id', 'class', 'dir', 'style', 'aria-hidden'],
+          FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form'],
+          FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'onfocus', 'onblur'],
+          ALLOW_UNKNOWN_PROTOCOLS: false,
+        });
+      } finally {
+        if (typeof purifyWithHook.removeHook === 'function') {
+          purifyWithHook.removeHook('uponSanitizeAttribute');
+        }
+      }
     }
 
     return rawHtml;

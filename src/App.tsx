@@ -23,7 +23,27 @@ import {
   isRTL,
   markdownToPlainText,
 } from './utils/markdownParser';
-import { exportAsText, copyContent } from './utils/exportUtils';
+import {
+  exportAsText,
+  exportAsMarkdown,
+  buildExportHtmlDocument,
+  downloadBlob,
+  sanitizeExportFilename,
+  copyContent,
+} from './utils/exportUtils';
+import {
+  isTauriApp,
+  normalizePathForCompare,
+  extractFileName,
+  getTauriOpenedFile,
+  pickOpenFilesTauri,
+  pickSavePathTauri,
+  writeTauriFile,
+  onTauriOpenFile,
+  confirmDialog,
+  registerTauriCloseGuard,
+  type DesktopFilePayload,
+} from './utils/desktopBridge';
 import {
   PrintSettings,
   loadPrintSettings,
@@ -235,6 +255,10 @@ export default function App() {
     []
   );
   const fileHandlesRef = useRef<Map<string, FileSystemFileHandleLike>>(new Map());
+  const openFilesRef = useRef<OpenDocument[]>(openFiles);
+  openFilesRef.current = openFiles;
+  const focusedPaneRef = useRef<number>(focusedPaneIndex);
+  focusedPaneRef.current = focusedPaneIndex;
   const toastTimerRef = useRef<number | null>(null);
 
   const showToast = useCallback((text: string, type: 'info' | 'error' = 'info') => {
@@ -283,8 +307,20 @@ export default function App() {
     }
   }, [openFiles, activeFileId, paneFileIds]);
 
-  // Warn before closing/reloading browser tab if unsaved modifications exist
+  // Warn before closing/reloading browser tab or Tauri window if unsaved modifications exist
   useEffect(() => {
+    if (isTauriApp()) {
+      let unlisten: (() => void) | null = null;
+      void registerTauriCloseGuard(() => openFilesRef.current.some((f) => f.isModified)).then(
+        (fn) => {
+          unlisten = fn;
+        }
+      );
+      return () => {
+        unlisten?.();
+      };
+    }
+
     const hasUnsaved = openFiles.some((f) => f.isModified);
     if (!hasUnsaved) return;
 
@@ -330,55 +366,97 @@ export default function App() {
   }, [directionMode, activeFile]);
 
   const openTextContentAsDoc = useCallback(
-    (name: string, content: string, handle?: FileSystemFileHandleLike) => {
+    async (
+      name: string,
+      content: string,
+      options?: { handle?: FileSystemFileHandleLike; filePath?: string }
+    ) => {
+      const handle = options?.handle;
+      const filePath = options?.filePath;
+      const normalizedIncomingPath = normalizePathForCompare(filePath);
+      const currentFiles = openFilesRef.current;
+
+      // Match by canonical filePath first (desktop), fallback to name only when no filePath is present
+      const existingIdx = normalizedIncomingPath
+        ? currentFiles.findIndex(
+            (f) => normalizePathForCompare(f.filePath) === normalizedIncomingPath
+          )
+        : currentFiles.findIndex((f) => !f.filePath && f.name === name);
+
       let targetDocId = '';
-      setOpenFiles((prev) => {
-        const existingIdx = prev.findIndex((f) => f.name === name);
-        if (existingIdx >= 0) {
-          const existing = prev[existingIdx];
-          if (existing.isModified) {
-            const shouldOverwrite = window.confirm(
-              `فایل «${name}» از قبل باز است و تغییرات ذخیره نشده دارد. آیا جایگزین شود؟ (لغو = باز کردن با نام جدید)`
-            );
-            if (!shouldOverwrite) {
-              const dot = name.lastIndexOf('.');
-              const base = dot > 0 ? name.slice(0, dot) : name;
-              const ext = dot > 0 ? name.slice(dot) : '.md';
-              let suffix = 2;
-              let candidate = `${base} (${suffix})${ext}`;
-              while (prev.some((f) => f.name === candidate)) {
-                suffix += 1;
-                candidate = `${base} (${suffix})${ext}`;
-              }
-              targetDocId = `file-${candidate}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-              if (handle) fileHandlesRef.current.set(targetDocId, handle);
-              return [...prev, { id: targetDocId, name: candidate, content, isModified: false }];
-            }
+      if (existingIdx >= 0) {
+        const existing = currentFiles[existingIdx];
+        if (existing.isModified && existing.content !== content) {
+          const shouldOverwrite = await confirmDialog(
+            `فایل «${name}» از قبل باز است و تغییرات ذخیره نشده دارد. آیا با نسخه روی دیسک جایگزین شود؟`,
+            'باز کردن فایل'
+          );
+          if (!shouldOverwrite) {
+            setActiveFileId(existing.id);
+            setPaneFileIds((prev) => {
+              const next = [...prev] as [string | null, string | null, string | null];
+              next[focusedPaneRef.current] = existing.id;
+              return next;
+            });
+            return;
           }
-
-          targetDocId = existing.id;
-          if (handle) fileHandlesRef.current.set(targetDocId, handle);
-          const updated = [...prev];
-          updated[existingIdx] = { ...existing, content, isModified: false };
-          return updated;
         }
-
-        targetDocId = `file-${name}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        targetDocId = existing.id;
         if (handle) fileHandlesRef.current.set(targetDocId, handle);
-        return [...prev, { id: targetDocId, name, content, isModified: false }];
-      });
-
-      if (targetDocId) {
-        setActiveFileId(targetDocId);
-        setPaneFileIds((prev) => {
-          const next = [...prev] as [string | null, string | null, string | null];
-          next[focusedPaneIndex] = targetDocId;
-          return next;
-        });
+        setOpenFiles((prev) =>
+          prev.map((f) =>
+            f.id === targetDocId
+              ? { ...f, name, content, filePath: filePath || f.filePath, isModified: false }
+              : f
+          )
+        );
+      } else {
+        targetDocId = `file-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        if (handle) fileHandlesRef.current.set(targetDocId, handle);
+        const newDoc: OpenDocument = {
+          id: targetDocId,
+          name,
+          content,
+          filePath,
+          isModified: false,
+        };
+        setOpenFiles((prev) => [...prev, newDoc]);
       }
+
+      setActiveFileId(targetDocId);
+      setPaneFileIds((prev) => {
+        const next = [...prev] as [string | null, string | null, string | null];
+        next[focusedPaneRef.current] = targetDocId;
+        return next;
+      });
     },
-    [focusedPaneIndex]
+    []
   );
+
+  // Load startup file & listen for OS single-instance double-clicks in Tauri Windows app
+  useEffect(() => {
+    if (!isTauriApp()) return;
+    let active = true;
+    let unlisten: (() => void) | null = null;
+
+    const handleDesktopFile = (file: DesktopFilePayload) => {
+      if (!active || !file?.path) return;
+      void openTextContentAsDoc(file.name, file.content, { filePath: file.path });
+    };
+
+    void getTauriOpenedFile().then((file) => {
+      if (file) handleDesktopFile(file);
+    });
+
+    void onTauriOpenFile(handleDesktopFile).then((fn) => {
+      unlisten = fn;
+    });
+
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [openTextContentAsDoc]);
 
   // Handle opening one or more files with extension/size validation
   const handleOpenFiles = useCallback(
@@ -404,7 +482,7 @@ export default function App() {
         reader.onload = (e) => {
           const content = e.target?.result;
           if (typeof content === 'string') {
-            openTextContentAsDoc(file.name, content);
+            void openTextContentAsDoc(file.name, content);
           }
         };
         reader.onerror = () => {
@@ -424,6 +502,21 @@ export default function App() {
   );
 
   const handleOpenFilePicker = useCallback(async () => {
+    if (isTauriApp()) {
+      try {
+        const files = await pickOpenFilesTauri();
+        for (const f of files) {
+          await openTextContentAsDoc(f.name, f.content, { filePath: f.path });
+        }
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : 'خطا در باز کردن فایل از سیستم.',
+          'error'
+        );
+      }
+      return;
+    }
+
     const picker = (
       window as unknown as {
         showOpenFilePicker?: (opts?: Record<string, unknown>) => Promise<FileSystemFileHandleLike[]>;
@@ -451,7 +544,7 @@ export default function App() {
             continue;
           }
           const content = await file.text();
-          openTextContentAsDoc(file.name, content, handle);
+          await openTextContentAsDoc(file.name, content, { handle });
         }
         return;
       } catch (err: unknown) {
@@ -490,37 +583,37 @@ export default function App() {
     [focusedPaneIndex]
   );
 
-  // Handle new blank document with collision-free naming
+  // Handle new blank document with collision-free naming (StrictMode-safe)
   const handleNewBlankFile = useCallback(() => {
-    const newDocId = `doc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const existing = openFilesRef.current;
     let nextNumber = 1;
-    setOpenFiles((prev) => {
-      while (prev.some((f) => f.name === `سند_جدید_${nextNumber}.md`)) {
-        nextNumber += 1;
-      }
-      const newDoc: OpenDocument = {
-        id: newDocId,
-        name: `سند_جدید_${nextNumber}.md`,
-        content: `# سند جدید ${nextNumber}\n\nمتن مارک‌داون خود را اینجا بنویسید...`,
-        isModified: false,
-      };
-      return [...prev, newDoc];
-    });
+    while (existing.some((f) => f.name === `سند_جدید_${nextNumber}.md`)) {
+      nextNumber += 1;
+    }
+    const newDocId = `doc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const newDoc: OpenDocument = {
+      id: newDocId,
+      name: `سند_جدید_${nextNumber}.md`,
+      content: `# سند جدید ${nextNumber}\n\nمتن مارک‌داون خود را اینجا بنویسید...`,
+      isModified: true,
+    };
+    setOpenFiles((prev) => [...prev, newDoc]);
     setActiveFileId(newDocId);
     setPaneFileIds((prev) => {
       const next = [...prev] as [string | null, string | null, string | null];
-      next[focusedPaneIndex] = newDocId;
+      next[focusedPaneRef.current] = newDocId;
       return next;
     });
-  }, [focusedPaneIndex]);
+  }, []);
 
   // Handle closing a document with dirty confirmation
   const handleCloseFile = useCallback(
-    (fileId: string) => {
-      const target = openFiles.find((f) => f.id === fileId);
+    async (fileId: string) => {
+      const target = openFilesRef.current.find((f) => f.id === fileId);
       if (target?.isModified) {
-        const confirmed = window.confirm(
-          `فایل «${target.name}» دارای تغییرات ذخیره نشده است. آیا از بستن آن مطمئن هستید؟`
+        const confirmed = await confirmDialog(
+          `فایل «${target.name}» دارای تغییرات ذخیره نشده است. آیا از بستن آن مطمئن هستید؟`,
+          'بستن سند'
         );
         if (!confirmed) return;
       }
@@ -549,7 +642,7 @@ export default function App() {
         ];
       });
     },
-    [activeFileId, openFiles]
+    [activeFileId]
   );
 
   // Handle document content change
@@ -559,29 +652,215 @@ export default function App() {
     );
   }, []);
 
-  const handleMarkSaved = useCallback((fileId: string) => {
-    setOpenFiles((prev) =>
-      prev.map((f) => (f.id === fileId ? { ...f, isModified: false } : f))
-    );
-  }, []);
+  const handleMarkSaved = useCallback(
+    (fileId: string, updated?: { name?: string; filePath?: string }) => {
+      setOpenFiles((prev) =>
+        prev.map((f) =>
+          f.id === fileId
+            ? {
+                ...f,
+                name: updated?.name ?? f.name,
+                filePath: updated?.filePath ?? f.filePath,
+                isModified: false,
+              }
+            : f
+        )
+      );
+    },
+    []
+  );
 
-  const handleDirectSaveOrExport = useCallback(async () => {
-    if (!activeFile) return;
-    const handle = fileHandlesRef.current.get(activeFile.id);
-    if (handle && typeof handle.createWritable === 'function') {
-      try {
-        const writable = await handle.createWritable();
-        await writable.write(activeFile.content);
-        await writable.close();
-        handleMarkSaved(activeFile.id);
-        showToast(`فایل «${activeFile.name}» با موفقیت ذخیره شد.`);
-        return;
-      } catch (err) {
-        console.warn('Direct save failed, opening export modal:', err);
+  // Word / VS Code-like Save (overwrite existing path) & Save As (always prompt location + name)
+  const handleSaveCurrentFile = useCallback(
+    async (forceSaveAs: boolean = false) => {
+      if (!activeFile) return;
+
+      // 1. Desktop Windows (Tauri): real filesystem overwrite & native Save As dialog
+      if (isTauriApp()) {
+        try {
+          if (!forceSaveAs && activeFile.filePath) {
+            const canonical = await writeTauriFile(activeFile.filePath, activeFile.content);
+            handleMarkSaved(activeFile.id, { filePath: canonical });
+            showToast(`فایل «${activeFile.name}» با موفقیت ذخیره شد.`);
+            return;
+          }
+
+          const chosenPath = await pickSavePathTauri(
+            activeFile.filePath || sanitizeExportFilename(activeFile.name, '.md'),
+            [
+              { name: 'Markdown Document', extensions: ['md', 'markdown', 'mdx'] },
+              { name: 'Text File', extensions: ['txt'] },
+              { name: 'All Files', extensions: ['*'] },
+            ]
+          );
+          if (!chosenPath) return;
+
+          const canonical = await writeTauriFile(chosenPath, activeFile.content);
+          const savedName = extractFileName(canonical, activeFile.name);
+          handleMarkSaved(activeFile.id, { name: savedName, filePath: canonical });
+          showToast(`فایل «${savedName}» با موفقیت ذخیره شد.`);
+          return;
+        } catch (err) {
+          showToast(
+            err instanceof Error ? err.message : `خطا در ذخیره فایل «${activeFile.name}».`,
+            'error'
+          );
+          return;
+        }
       }
-    }
-    setIsExportModalOpen(true);
-  }, [activeFile, handleMarkSaved, showToast]);
+
+      // 2. Web with existing File System Access handle
+      if (!forceSaveAs) {
+        const handle = fileHandlesRef.current.get(activeFile.id);
+        if (handle && typeof handle.createWritable === 'function') {
+          try {
+            const writable = await handle.createWritable();
+            await writable.write(activeFile.content);
+            await writable.close();
+            handleMarkSaved(activeFile.id);
+            showToast(`فایل «${activeFile.name}» با موفقیت ذخیره شد.`);
+            return;
+          } catch (err) {
+            console.warn('Direct web save failed, falling back to Save As picker:', err);
+          }
+        }
+      }
+
+      // 3. Web Save As picker (Chrome / Edge File System Access API)
+      const savePicker = (
+        window as unknown as {
+          showSaveFilePicker?: (opts?: Record<string, unknown>) => Promise<FileSystemFileHandleLike>;
+        }
+      ).showSaveFilePicker;
+
+      if (typeof savePicker === 'function') {
+        try {
+          const suggestedName = sanitizeExportFilename(activeFile.name, '.md');
+          const newHandle = await savePicker({
+            suggestedName,
+            types: [
+              {
+                description: 'Markdown Document',
+                accept: { 'text/markdown': ['.md', '.markdown'] },
+              },
+              {
+                description: 'Text Document',
+                accept: { 'text/plain': ['.txt'] },
+              },
+            ],
+          });
+          const writable = await newHandle.createWritable();
+          await writable.write(activeFile.content);
+          await writable.close();
+          fileHandlesRef.current.set(activeFile.id, newHandle);
+          handleMarkSaved(activeFile.id, { name: newHandle.name || suggestedName });
+          showToast(`فایل «${newHandle.name || suggestedName}» با موفقیت ذخیره شد.`);
+          return;
+        } catch (err: unknown) {
+          if (err instanceof DOMException && err.name === 'AbortError') {
+            return;
+          }
+          showToast(`خطا در ذخیره فایل «${activeFile.name}».`, 'error');
+          return;
+        }
+      }
+
+      // 4. Fallback for browsers without File System Access API (explicit notice!)
+      const cleanName = sanitizeExportFilename(activeFile.name, '.md');
+      exportAsMarkdown(activeFile.content, cleanName);
+      handleMarkSaved(activeFile.id);
+      showToast(`فایل «${cleanName}» در پوشه Downloads ذخیره شد.`);
+    },
+    [activeFile, handleMarkSaved, showToast]
+  );
+
+  const handleExportFormatWithDialog = useCallback(
+    async (
+      content: string,
+      ext: '.txt' | '.html',
+      mime: string,
+      filterName: string
+    ) => {
+      if (!activeFile) return;
+      const suggestedName = sanitizeExportFilename(activeFile.name, ext);
+
+      if (isTauriApp()) {
+        try {
+          const chosenPath = await pickSavePathTauri(suggestedName, [
+            { name: filterName, extensions: [ext.slice(1)] },
+            { name: 'All Files', extensions: ['*'] },
+          ]);
+          if (!chosenPath) return;
+          const canonical = await writeTauriFile(chosenPath, content);
+          showToast(`فایل «${extractFileName(canonical, suggestedName)}» با موفقیت ذخیره شد.`);
+          return;
+        } catch (err) {
+          showToast(
+            err instanceof Error ? err.message : 'خطا در ذخیره فایل خروجی.',
+            'error'
+          );
+          return;
+        }
+      }
+
+      const savePicker = (
+        window as unknown as {
+          showSaveFilePicker?: (opts?: Record<string, unknown>) => Promise<FileSystemFileHandleLike>;
+        }
+      ).showSaveFilePicker;
+
+      if (typeof savePicker === 'function') {
+        try {
+          const handle = await savePicker({
+            suggestedName,
+            types: [{ description: filterName, accept: { [mime]: [ext] } }],
+          });
+          const writable = await handle.createWritable();
+          await writable.write(content);
+          await writable.close();
+          showToast(`فایل «${handle.name || suggestedName}» با موفقیت ذخیره شد.`);
+          return;
+        } catch (err: unknown) {
+          if (err instanceof DOMException && err.name === 'AbortError') return;
+        }
+      }
+
+      if (ext === '.txt') {
+        exportAsText(content, suggestedName);
+      } else {
+        downloadBlob(new Blob([content], { type: `${mime};charset=utf-8` }), suggestedName);
+      }
+      showToast(`فایل «${suggestedName}» در پوشه Downloads ذخیره شد.`);
+    },
+    [activeFile, showToast]
+  );
+
+  const handleSaveTextAs = useCallback(async () => {
+    if (!activeFile) return;
+    const plainText = markdownToPlainText(activeFile.content);
+    await handleExportFormatWithDialog(plainText, '.txt', 'text/plain', 'Plain Text');
+  }, [activeFile, handleExportFormatWithDialog]);
+
+  const handleSaveHtmlAs = useCallback(async () => {
+    if (!activeFile) return;
+    const baseName = activeFile.name.replace(/\.[^/.]+$/, '') || 'document';
+    const htmlDoc = buildExportHtmlDocument(
+      renderMarkdown(activeFile.content),
+      baseName,
+      theme,
+      isActiveRtlEffective,
+      selectedPersianFont.family,
+      selectedEnglishFont.family
+    );
+    await handleExportFormatWithDialog(htmlDoc, '.html', 'text/html', 'HTML Document');
+  }, [
+    activeFile,
+    theme,
+    isActiveRtlEffective,
+    selectedPersianFont.family,
+    selectedEnglishFont.family,
+    handleExportFormatWithDialog,
+  ]);
 
   // Global Drag & Drop on window (uses boundary detection instead of fragile counter)
   useEffect(() => {
@@ -669,13 +948,22 @@ export default function App() {
       const key = e.key.toLowerCase();
       if (key === 'p') {
         e.preventDefault();
-        if (openFiles.length > 0) setIsPrintModalOpen(true);
+        if (openFiles.length > 0) {
+          setIsExportModalOpen(false);
+          setIsPrintModalOpen(true);
+        }
       } else if (key === 's' && e.shiftKey) {
         e.preventDefault();
-        if (openFiles.length > 0) setIsExportModalOpen(true);
+        if (openFiles.length > 0) {
+          setIsPrintModalOpen(false);
+          void handleSaveCurrentFile(true);
+        }
       } else if (key === 's') {
         e.preventDefault();
-        if (openFiles.length > 0) void handleDirectSaveOrExport();
+        if (openFiles.length > 0) {
+          setIsPrintModalOpen(false);
+          void handleSaveCurrentFile(false);
+        }
       } else if (key === 'o') {
         e.preventDefault();
         void handleOpenFilePicker();
@@ -698,7 +986,7 @@ export default function App() {
   }, [
     openFiles.length,
     activeFile,
-    handleDirectSaveOrExport,
+    handleSaveCurrentFile,
     handleOpenFilePicker,
     handleNewBlankFile,
     showToast,
@@ -749,14 +1037,12 @@ export default function App() {
 
   const handleQuickPrintPdf = () => {
     if (!activeFile) return;
+    setIsExportModalOpen(false);
     setIsPrintModalOpen(true);
   };
 
   const handleQuickSaveText = () => {
-    if (!activeFile) return;
-    const plainText = markdownToPlainText(activeFile.content);
-    const baseName = activeFile.name.replace(/\.[^/.]+$/, '') || 'document';
-    exportAsText(plainText, `${baseName}.txt`);
+    void handleSaveTextAs();
   };
 
   const handleZoomChange = (delta: number) => {
@@ -831,7 +1117,7 @@ export default function App() {
         files={openFiles}
         activeFileId={activeFile?.id || null}
         onSelectFile={handleSelectTab}
-        onCloseFile={handleCloseFile}
+        onCloseFile={(id) => void handleCloseFile(id)}
         onOpenFilePicker={() => void handleOpenFilePicker()}
         onNewBlankFile={handleNewBlankFile}
         layout={layoutMode}
@@ -855,7 +1141,12 @@ export default function App() {
         onOpenPicker={() => void handleOpenFilePicker()}
         onNewBlankFile={handleNewBlankFile}
         onSelectSample={handleSelectSample}
-        onOpenExportModal={() => setIsExportModalOpen(true)}
+        onOpenExportModal={() => {
+          setIsPrintModalOpen(false);
+          setIsExportModalOpen(true);
+        }}
+        onSaveFile={() => void handleSaveCurrentFile(false)}
+        hasUnsavedChanges={Boolean(activeFile?.isModified)}
         onQuickPrintPdf={handleQuickPrintPdf}
         onQuickSaveText={handleQuickSaveText}
         hasActiveFile={Boolean(activeFile)}
@@ -876,6 +1167,7 @@ export default function App() {
         {openFiles.length === 0 ? (
           <WelcomeDropZone
             onOpenFiles={handleOpenFiles}
+            onOpenFilePicker={() => void handleOpenFilePicker()}
             onSelectSample={handleSelectSample}
             onNewBlankFile={handleNewBlankFile}
             theme={theme}
@@ -964,13 +1256,21 @@ export default function App() {
           markdown={activeFile.content}
           renderedHtml={activeRenderedHtml}
           fileName={activeFile.name}
+          hasDiskPath={Boolean(activeFile.filePath || fileHandlesRef.current.has(activeFile.id))}
+          isModified={Boolean(activeFile.isModified)}
           theme={theme}
           isRtl={isActiveRtlEffective}
           selectedPersianFont={selectedPersianFont}
           selectedEnglishFont={selectedEnglishFont}
           printSettings={printSettings}
-          onOpenPrintSettings={() => setIsPrintModalOpen(true)}
-          onMarkSaved={() => handleMarkSaved(activeFile.id)}
+          onOpenPrintSettings={() => {
+            setIsExportModalOpen(false);
+            setIsPrintModalOpen(true);
+          }}
+          onSaveMarkdown={() => void handleSaveCurrentFile(false)}
+          onSaveMarkdownAs={() => void handleSaveCurrentFile(true)}
+          onSaveTextAs={() => void handleSaveTextAs()}
+          onSaveHtmlAs={() => void handleSaveHtmlAs()}
         />
       )}
 

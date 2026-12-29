@@ -6,6 +6,7 @@ export type SplitLayout = 'single' | 'dual' | 'triple';
 export interface OpenFileItem {
   id: string;
   name: string;
+  filePath?: string;
   isModified?: boolean;
 }
 
@@ -52,7 +53,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
             className={`w-5 h-5 rounded-md flex items-center justify-center font-serif text-[11px] font-bold shadow-xs ${
               isDark ? 'bg-[#c67d58] text-[#141619]' : 'bg-[#8f4b2d] text-white'
             }`}
-            title="Markdown Studio"
+            title="mdReader"
           >
             ¶
           </div>
@@ -61,7 +62,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
               isDark ? 'text-[#edece6]' : 'text-[#1e2022]'
             }`}
           >
-            Markdown Studio
+            mdReader
           </span>
         </div>
 
@@ -73,7 +74,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
               <div
                 key={file.id}
                 onClick={() => onSelectFile(file.id)}
-                className={`group flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs transition-all cursor-pointer shrink-0 max-w-[190px] border ${
+                className={`group flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs transition-all cursor-pointer shrink-0 max-w-[200px] border ${
                   isActive
                     ? isDark
                       ? 'bg-[#22262d] text-white border-[#3b4350] shadow-sm font-medium'
@@ -82,7 +83,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                     ? 'bg-[#1a1c20] hover:bg-[#20242b] text-[#9a9990] hover:text-[#edece6] border-transparent'
                     : 'bg-[#dfdcce]/60 hover:bg-[#d5d1c2] text-[#615f57] hover:text-[#1e2022] border-transparent'
                 }`}
-                title={file.name}
+                title={file.filePath || file.name}
               >
                 <FileText
                   className={`w-3.5 h-3.5 shrink-0 transition-colors ${
@@ -94,7 +95,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                   }`}
                 />
 
-                <span className="truncate text-[11.5px] max-w-[115px]" dir="ltr">
+                <span className="truncate text-[11.5px] max-w-[120px]" dir="auto">
                   {file.name}
                 </span>
 

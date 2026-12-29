@@ -177,7 +177,7 @@ export const FontSelector: React.FC<FontSelectorProps> = ({
 
       {isOpen && (
         <div
-          className={`fixed inset-x-3 top-24 sm:inset-x-auto sm:absolute sm:top-full sm:mt-1.5 sm:right-0 sm:w-[420px] max-w-[calc(100vw-1.5rem)] rounded-lg shadow-2xl border z-50 overflow-hidden flex flex-col animate-in fade-in zoom-in-95 duration-100 ${
+          className={`fixed inset-x-3 top-24 md:inset-x-auto md:absolute md:top-full md:mt-1.5 md:right-0 md:w-[420px] max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-110px)] rounded-lg shadow-2xl border z-50 overflow-hidden flex flex-col animate-in fade-in zoom-in-95 duration-100 ${
             isDark
               ? 'bg-[#181a1e] border-[#2e333b] text-[#edece6]'
               : 'bg-[#faf9f5] border-[#dbd8ce] text-[#1e2022]'
@@ -264,7 +264,7 @@ export const FontSelector: React.FC<FontSelectorProps> = ({
           </div>
 
           {/* Tab Content */}
-          <div className="max-h-[340px] overflow-y-auto p-2 pb-4 space-y-1">
+          <div className="flex-1 min-h-0 max-h-[340px] overflow-y-auto p-2 pb-4 space-y-1">
             {/* TAB 1: PERSIAN FONTS */}
             {activeTab === 'persian' &&
               allPersianFonts.map((font) => {

@@ -28,6 +28,7 @@ lerna-debug.log*
 # Internal AI Studio and Testing directories
 .playwright-cli/
 .aistudio/
+test/
 coverage/
 *.lcov
 .nyc_output/

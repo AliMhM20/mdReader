@@ -11,12 +11,29 @@ function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
+const WINDOWS_RESERVED_NAME_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+
+function sanitizeCssFontFamily(family: string): string {
+  return family.replace(/[;{}<>]/g, '').trim() || 'system-ui, sans-serif';
+}
+
 export function sanitizeExportFilename(filename: string, extension: string): string {
   const ext = extension.startsWith('.') ? extension : `.${extension}`;
   const withoutInvalid = filename
     .replace(/[/\\?%*:|"<>]/g, '_')
     .trim();
-  const base = withoutInvalid.replace(/\.[^/.]+$/, '').trim() || 'document';
+
+  let base: string;
+  if (/^\.[^.]+$/.test(withoutInvalid)) {
+    // Preserve dotfiles like ".gitignore" while avoiding bare extension like ".md"
+    base = withoutInvalid.toLowerCase() === ext.toLowerCase() ? 'document' : withoutInvalid;
+  } else {
+    base = withoutInvalid.replace(/\.[^/.]+$/, '').trim() || 'document';
+  }
+
+  if (WINDOWS_RESERVED_NAME_RE.test(base)) {
+    base = `_${base}`;
+  }
   return `${base}${ext}`;
 }
 
@@ -64,6 +81,8 @@ export function buildExportHtmlDocument(
   englishFontFamily: string = "'Inter', system-ui, sans-serif"
 ): string {
   const safeTitle = escapeHtml(title || 'Document');
+  const safePersianFont = sanitizeCssFontFamily(persianFontFamily);
+  const safeEnglishFont = sanitizeCssFontFamily(englishFontFamily);
 
   const themeStyles = {
     light: {
@@ -105,7 +124,7 @@ export function buildExportHtmlDocument(
       color-scheme: ${theme === 'dark' ? 'dark' : 'light'};
     }
     body {
-      font-family: ${isRTL ? `${persianFontFamily}, ${englishFontFamily}` : `${englishFontFamily}, ${persianFontFamily}`};
+      font-family: ${isRTL ? `${safePersianFont}, ${safeEnglishFont}` : `${safeEnglishFont}, ${safePersianFont}`};
       background-color: ${themeStyles.bg};
       color: ${themeStyles.text};
       line-height: 1.85;
