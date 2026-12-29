@@ -46,6 +46,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   onScrollRatioChange,
 }) => {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const backdropRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const isApplyingSyncScrollRef = useRef(false);
 
@@ -349,6 +350,56 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
     ? `${selectedPersianFont.family}, monospace`
     : `${selectedEnglishFont.family}, monospace`;
 
+  // Build highlighted mirror segments when Find & Replace is open
+  const highlightedSegments = React.useMemo(() => {
+    if (!isSearchOpen || !searchQuery || matches.length === 0) return null;
+    const nodes: React.ReactNode[] = [];
+    let cursor = 0;
+    matches.forEach((idx, i) => {
+      if (idx > cursor) {
+        nodes.push(value.slice(cursor, idx));
+      }
+      const isActive = i === activeMatchIndex;
+      nodes.push(
+        <mark
+          key={`match-${idx}`}
+          className={`rounded-[2px] text-transparent ${
+            isActive
+              ? isDark
+                ? 'bg-yellow-400/80 ring-1 ring-amber-300'
+                : 'bg-yellow-400/95 ring-1 ring-amber-500'
+              : isDark
+              ? 'bg-yellow-300/40'
+              : 'bg-yellow-200/90'
+          }`}
+        >
+          {value.slice(idx, idx + searchQuery.length)}
+        </mark>
+      );
+      cursor = idx + searchQuery.length;
+    });
+    if (cursor < value.length) {
+      nodes.push(value.slice(cursor));
+    }
+    // Preserve trailing newline height parity with textarea
+    if (value.endsWith('\n')) {
+      nodes.push(' ');
+    }
+    return nodes;
+  }, [isSearchOpen, searchQuery, matches, activeMatchIndex, value, isDark]);
+
+  // Keep backdrop scroll aligned with textarea whenever search state changes
+  useEffect(() => {
+    const ta = textareaRef.current;
+    const bd = backdropRef.current;
+    if (ta && bd) {
+      bd.scrollTop = ta.scrollTop;
+      bd.scrollLeft = ta.scrollLeft;
+    }
+  }, [isSearchOpen, searchQuery, activeMatchIndex, value]);
+
+  const showHighlights = Boolean(highlightedSegments);
+
   return (
     <div
       className={`flex flex-col h-full border-e transition-colors ${
@@ -629,31 +680,54 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         </div>
       )}
 
-      {/* Main Textarea */}
-      <textarea
-        ref={textareaRef}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        onKeyDown={handleTextareaKeyDown}
-        onScroll={() => {
-          if (isApplyingSyncScrollRef.current || !onScrollRatioChange || !textareaRef.current) return;
-          const el = textareaRef.current;
-          const maxScroll = el.scrollHeight - el.clientHeight;
-          if (maxScroll > 0) {
-            onScrollRatioChange(el.scrollTop / maxScroll);
-          }
-        }}
-        placeholder="متن مارک‌داون را اینجا تایپ کنید یا فایلی را به درون پنجره بیندازید..."
-        className={`flex-1 w-full p-6 text-xs sm:text-sm leading-relaxed resize-none focus:outline-none transition-colors ${
-          isDark
-            ? 'bg-[#15171a] text-[#edece6] placeholder-[#555a64]'
-            : 'bg-[#faf9f5] text-[#1e2022] placeholder-[#a29e92]'
+      {/* Main Textarea with synchronized yellow find-highlight backdrop */}
+      <div
+        className={`relative flex-1 w-full min-h-0 overflow-hidden transition-colors ${
+          isDark ? 'bg-[#15171a]' : 'bg-[#faf9f5]'
         }`}
-        style={{ fontFamily: activeFont }}
-        dir={isRtl ? 'rtl' : 'ltr'}
-        data-testid="markdown-textarea"
-        spellCheck={false}
-      />
+      >
+        {showHighlights && (
+          <div
+            ref={backdropRef}
+            aria-hidden="true"
+            className="absolute inset-0 w-full h-full p-6 text-xs sm:text-sm leading-relaxed overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words pointer-events-none select-none text-transparent"
+            style={{ fontFamily: activeFont }}
+            dir={isRtl ? 'rtl' : 'ltr'}
+            data-testid="find-highlight-backdrop"
+          >
+            {highlightedSegments}
+          </div>
+        )}
+        <textarea
+          ref={textareaRef}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          onKeyDown={handleTextareaKeyDown}
+          onScroll={() => {
+            const el = textareaRef.current;
+            if (!el) return;
+            if (backdropRef.current) {
+              backdropRef.current.scrollTop = el.scrollTop;
+              backdropRef.current.scrollLeft = el.scrollLeft;
+            }
+            if (isApplyingSyncScrollRef.current || !onScrollRatioChange) return;
+            const maxScroll = el.scrollHeight - el.clientHeight;
+            if (maxScroll > 0) {
+              onScrollRatioChange(el.scrollTop / maxScroll);
+            }
+          }}
+          placeholder="متن مارک‌داون را اینجا تایپ کنید یا فایلی را به درون پنجره بیندازید..."
+          className={`relative z-10 w-full h-full p-6 text-xs sm:text-sm leading-relaxed resize-none focus:outline-none transition-colors bg-transparent ${
+            isDark
+              ? 'text-[#edece6] placeholder-[#555a64] selection:bg-yellow-400/50 selection:text-white'
+              : 'text-[#1e2022] placeholder-[#a29e92] selection:bg-yellow-300/80 selection:text-black'
+          }`}
+          style={{ fontFamily: activeFont }}
+          dir={isRtl ? 'rtl' : 'ltr'}
+          data-testid="markdown-textarea"
+          spellCheck={false}
+        />
+      </div>
     </div>
   );
 };
