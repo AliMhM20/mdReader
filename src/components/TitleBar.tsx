@@ -1,5 +1,5 @@
 import React from 'react';
-import { FileText, X, Plus, FilePlus2, Columns, LayoutGrid, Square } from 'lucide-react';
+import { FileText, X, Plus, FilePlus2, Columns, LayoutGrid, Square, ArrowUpCircle } from 'lucide-react';
 
 export type SplitLayout = 'single' | 'dual' | 'triple';
 
@@ -20,6 +20,8 @@ interface TitleBarProps {
   layout: SplitLayout;
   onChangeLayout: (layout: SplitLayout) => void;
   theme: 'dark' | 'light';
+  availableUpdateVersion?: string | null;
+  onOpenUpdateModal?: () => void;
 }
 
 export const TitleBar: React.FC<TitleBarProps> = ({
@@ -32,6 +34,8 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   layout,
   onChangeLayout,
   theme,
+  availableUpdateVersion,
+  onOpenUpdateModal,
 }) => {
   const isDark = theme === 'dark';
 
@@ -163,8 +167,23 @@ export const TitleBar: React.FC<TitleBarProps> = ({
         </div>
       </div>
 
-      {/* Left / End: Side-by-Side Layout Controls (Single, Dual, Triple) */}
+      {/* Left / End: Update badge + Side-by-Side Layout Controls */}
       <div className="flex items-center gap-1.5 shrink-0 mr-2">
+        {availableUpdateVersion && onOpenUpdateModal && (
+          <button
+            type="button"
+            onClick={onOpenUpdateModal}
+            className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold border transition-colors ${
+              isDark
+                ? 'bg-[#c67d58]/20 border-[#c67d58]/60 text-[#f0c3aa] hover:bg-[#c67d58]/30'
+                : 'bg-[#8f4b2d]/15 border-[#8f4b2d]/50 text-[#70361e] hover:bg-[#8f4b2d]/25'
+            }`}
+            title={`نسخه جدید v${availableUpdateVersion} آماده دریافت است`}
+          >
+            <ArrowUpCircle className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline" dir="ltr">v{availableUpdateVersion}</span>
+          </button>
+        )}
         <span className="text-[10.5px] opacity-60 hidden lg:inline ml-1 font-medium">
           نمایش همزمان:
         </span>

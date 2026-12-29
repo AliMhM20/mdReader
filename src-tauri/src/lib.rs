@@ -1,3 +1,5 @@
+pub mod updater;
+
 use serde::Serialize;
 use std::path::Path;
 use tauri::{Emitter, Manager};
@@ -105,7 +107,12 @@ pub fn run() {
     .invoke_handler(tauri::generate_handler![
       get_opened_file,
       read_file_path,
-      write_file_path
+      write_file_path,
+      updater::get_app_version,
+      updater::get_updater_logs,
+      updater::check_for_updates,
+      updater::download_and_prepare_update,
+      updater::apply_update_and_restart
     ])
     .setup(|app| {
       if cfg!(debug_assertions) {

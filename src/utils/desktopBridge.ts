@@ -139,3 +139,97 @@ export async function registerTauriCloseGuard(
     return null;
   }
 }
+
+export interface SelectedDeltaUpdate {
+  mode: 'delta';
+  url: string;
+  size: number;
+  sha256: string;
+  target_sha256: string;
+  target_size: number;
+  full_size: number;
+  savings_percent: number;
+}
+
+export interface SelectedFullUpdate {
+  mode: 'full';
+  url: string;
+  size: number;
+  sha256: string;
+  file_name: string;
+  kind: string;
+  reason: string;
+}
+
+export type SelectedUpdate = SelectedDeltaUpdate | SelectedFullUpdate;
+
+export interface UpdateCheckResult {
+  currentVersion: string;
+  latestVersion: string | null;
+  updateAvailable: boolean;
+  notes: string;
+  selected: SelectedUpdate | null;
+  error: string | null;
+}
+
+export interface UpdateProgressEvent {
+  stage: 'downloading' | 'verifying' | 'patching' | 'ready' | 'error';
+  mode: 'delta' | 'full';
+  downloaded: number;
+  total: number;
+  percent: number;
+  speedBps: number;
+  message: string;
+}
+
+export interface PreparedUpdate {
+  mode: string;
+  version: string;
+  stagedPath: string;
+  targetSha256: string;
+  kind: string;
+}
+
+export async function getDesktopAppVersion(): Promise<string> {
+  if (!isTauriApp()) return 'web';
+  return await invoke<string>('get_app_version');
+}
+
+export async function checkDesktopUpdates(manifestUrl?: string): Promise<UpdateCheckResult | null> {
+  if (!isTauriApp()) return null;
+  return await invoke<UpdateCheckResult>('check_for_updates', {
+    manifestUrl: manifestUrl || null,
+  });
+}
+
+export async function downloadAndPrepareDesktopUpdate(
+  latestVersion: string,
+  selected: SelectedUpdate
+): Promise<PreparedUpdate> {
+  return await invoke<PreparedUpdate>('download_and_prepare_update', {
+    latestVersion,
+    selected,
+  });
+}
+
+export async function applyDesktopUpdateAndRestart(prepared: PreparedUpdate): Promise<void> {
+  await invoke('apply_update_and_restart', { prepared });
+}
+
+export async function getDesktopUpdaterLogs(): Promise<string[]> {
+  if (!isTauriApp()) return [];
+  return await invoke<string[]>('get_updater_logs');
+}
+
+export async function onDesktopUpdateProgress(
+  handler: (event: UpdateProgressEvent) => void
+): Promise<UnlistenFn | null> {
+  if (!isTauriApp()) return null;
+  try {
+    return await listen<UpdateProgressEvent>('update-progress', (ev) => {
+      if (ev.payload) handler(ev.payload);
+    });
+  } catch {
+    return null;
+  }
+}

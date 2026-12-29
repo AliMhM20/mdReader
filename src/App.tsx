@@ -13,6 +13,7 @@ import { DocumentStatsBar } from './components/DocumentStatsBar';
 import { DropZoneOverlay } from './components/DropZoneOverlay';
 import { ExportModal } from './components/ExportModal';
 import { PrintSettingsModal } from './components/PrintSettingsModal';
+import { UpdateModal } from './components/UpdateModal';
 import { SampleFile } from './data/sampleFiles';
 import { PERSIAN_FONTS, ENGLISH_FONTS, FontOption } from './data/fonts';
 import { getStoredCustomFonts } from './utils/googleFonts';
@@ -42,7 +43,9 @@ import {
   onTauriOpenFile,
   confirmDialog,
   registerTauriCloseGuard,
+  checkDesktopUpdates,
   type DesktopFilePayload,
+  type UpdateCheckResult,
 } from './utils/desktopBridge';
 import {
   PrintSettings,
@@ -233,6 +236,8 @@ export default function App() {
   const [isTocOpen, setIsTocOpen] = useState<boolean>(false);
   const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
   const [isPrintModalOpen, setIsPrintModalOpen] = useState<boolean>(false);
+  const [isUpdateModalOpen, setIsUpdateModalOpen] = useState<boolean>(false);
+  const [updateCheckResult, setUpdateCheckResult] = useState<UpdateCheckResult | null>(null);
   const [printSettings, setPrintSettings] = useState<PrintSettings>(() => loadPrintSettings());
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [activeHeadingId, setActiveHeadingId] = useState<string>('');
@@ -432,6 +437,17 @@ export default function App() {
     },
     []
   );
+
+  // Quiet background update check on desktop app launch (never runs on Web)
+  useEffect(() => {
+    if (!isTauriApp()) return;
+    const timer = window.setTimeout(() => {
+      void checkDesktopUpdates().then((res) => {
+        if (res) setUpdateCheckResult(res);
+      });
+    }, 4500);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   // Load startup file & listen for OS single-instance double-clicks in Tauri Windows app
   useEffect(() => {
@@ -1126,6 +1142,10 @@ export default function App() {
           if (mode === 'single') setFocusedPaneIndex(0);
         }}
         theme={theme}
+        availableUpdateVersion={
+          updateCheckResult?.updateAvailable ? updateCheckResult.latestVersion : null
+        }
+        onOpenUpdateModal={() => setIsUpdateModalOpen(true)}
       />
 
       {/* Main Action Toolbar */}
@@ -1287,6 +1307,17 @@ export default function App() {
           isRtl={isActiveRtlEffective}
           selectedPersianFont={selectedPersianFont}
           selectedEnglishFont={selectedEnglishFont}
+        />
+      )}
+
+      {/* Desktop Delta Updater Modal */}
+      {isTauriApp() && (
+        <UpdateModal
+          isOpen={isUpdateModalOpen}
+          onClose={() => setIsUpdateModalOpen(false)}
+          initialResult={updateCheckResult}
+          onResultChange={setUpdateCheckResult}
+          theme={theme}
         />
       )}
     </div>
