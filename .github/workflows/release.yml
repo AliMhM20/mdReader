@@ -122,17 +122,6 @@ jobs:
     needs: [build-windows, build-linux]
     runs-on: ubuntu-22.04
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Rust stable toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Rust build cache
-        uses: swatinem/rust-cache@v2
-        with:
-          workspaces: "./src-tauri -> target"
-
       - name: Download Windows artifacts
         uses: actions/download-artifact@v4
         with:
@@ -151,22 +140,91 @@ jobs:
           REPO: ${{ github.repository }}
           VERSION: ${{ needs.build-windows.outputs.version }}
         run: |
-          mkdir -p release-final
-          find release-assets/windows -type f \( -name "*.exe" -o -name "*.msi" \) ! -name "app.exe" -exec cp {} release-final/ \;
-          find release-assets/linux -type f \( -name "*.deb" -o -name "*.AppImage" \) -exec cp {} release-final/ \;
+          python3 - <<'PY'
+          import datetime, hashlib, json, os, pathlib, shutil, sys
 
-          WIN_FULL=$(ls release-final/*.exe | head -n 1)
-          LINUX_FULL=$(ls release-final/*.AppImage | head -n 1)
+          version = os.environ["VERSION"].strip().lstrip("vV")
+          repo = os.environ["REPO"].strip().strip("/")
+          tag = f"v{version}"
+          base_url = f"https://github.com/{repo}/releases/download/{tag}"
 
-          cargo run --manifest-path src-tauri/Cargo.toml --bin mdreader-delta -- manifest \
-            --version "$VERSION" \
-            --repo "$REPO" \
-            --out release-final/update-manifest.json \
-            --notes "mdReader v$VERSION — Windows (.exe/.msi) & Linux (.AppImage/.deb) release with Delta Auto-Updater support." \
-            --win-full "$WIN_FULL" \
-            --linux-full "$LINUX_FULL"
+          final_dir = pathlib.Path("release-final")
+          if final_dir.exists():
+              shutil.rmtree(final_dir)
+          final_dir.mkdir(parents=True, exist_ok=True)
 
-          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+          def copy_matches(src_root, exts, exclude_names=()):
+              root = pathlib.Path(src_root)
+              copied = []
+              for p in sorted(root.rglob("*")):
+                  if p.is_file() and p.suffix in exts and p.name not in exclude_names:
+                      dest = final_dir / p.name
+                      shutil.copy2(p, dest)
+                      copied.append(dest)
+              return copied
+
+          win_files = copy_matches("release-assets/windows", {".exe", ".msi"}, exclude_names={"app.exe"})
+          linux_files = copy_matches("release-assets/linux", {".deb", ".AppImage"})
+
+          print("Copied Windows files:", [f.name for f in win_files])
+          print("Copied Linux files:", [f.name for f in linux_files])
+
+          def sha256_file(path):
+              h = hashlib.sha256()
+              with open(path, "rb") as f:
+                  for chunk in iter(lambda: f.read(65536), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          def full_entry(path, kind):
+              return {
+                  "url": f"{base_url}/{path.name}",
+                  "size": path.stat().st_size,
+                  "sha256": sha256_file(path),
+                  "fileName": path.name,
+                  "kind": kind,
+              }
+
+          platforms = {}
+          win_exe = next((f for f in win_files if f.suffix == ".exe"), None)
+          if not win_exe:
+              sys.exit("ERROR: No Windows setup .exe found in release-assets/windows")
+          platforms["windows-x86_64"] = {
+              "full": full_entry(win_exe, "nsis"),
+              "deltas": [],
+          }
+
+          linux_appimage = next((f for f in linux_files if f.suffix == ".AppImage"), None)
+          linux_deb = next((f for f in linux_files if f.suffix == ".deb"), None)
+          if linux_appimage:
+              platforms["linux-x86_64"] = {
+                  "full": full_entry(linux_appimage, "appimage"),
+                  "deltas": [],
+              }
+          elif linux_deb:
+              platforms["linux-x86_64"] = {
+                  "full": full_entry(linux_deb, "deb"),
+                  "deltas": [],
+              }
+          else:
+              sys.exit("ERROR: No Linux .AppImage or .deb found in release-assets/linux")
+
+          manifest = {
+              "version": version,
+              "pubDate": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "notes": f"mdReader {tag} — Windows (.exe/.msi) & Linux (.AppImage/.deb) release with Delta Auto-Updater support.",
+              "platforms": platforms,
+          }
+
+          manifest_path = final_dir / "update-manifest.json"
+          manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"tag={tag}\n")
+
+          print("=== GENERATED update-manifest.json ===")
+          print(manifest_path.read_text(encoding="utf-8"))
+          PY
           echo "=== FINAL RELEASE ASSETS ==="
           ls -lh release-final/
 
